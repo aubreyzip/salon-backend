@@ -11,6 +11,7 @@ import com.salon.notification.application.DeliveryRules.Sms;
 import com.salon.notification.domain.NotificationKind;
 import org.junit.jupiter.api.Test;
 
+import static com.salon.notification.domain.NotificationKind.BOOKED_BY_SALON;
 import static com.salon.notification.domain.NotificationKind.BOOKING_CONFIRMED;
 import static com.salon.notification.domain.NotificationKind.BOOKING_EXPIRED;
 import static com.salon.notification.domain.NotificationKind.BOOKING_REJECTED;
@@ -39,6 +40,8 @@ class DeliveryRulesTest {
 	@Test
 	void outcomesOfARequestFallBackToSmsWithoutAPushDevice() {
 		assertThat(DeliveryRules.sms(confirmed, BOOKING_CONFIRMED)).isEqualTo(Sms.FALLBACK);
+		// Decision 68: the customer may not know about a booking the salon made for them.
+		assertThat(DeliveryRules.sms(booked, BOOKED_BY_SALON)).isEqualTo(Sms.FALLBACK);
 		assertThat(DeliveryRules.sms(booked, BOOKING_REJECTED)).isEqualTo(Sms.FALLBACK);
 		assertThat(DeliveryRules.sms(booked, BOOKING_EXPIRED)).isEqualTo(Sms.FALLBACK);
 		assertThat(DeliveryRules.sendsSms(Sms.FALLBACK, false)).isTrue();
@@ -49,8 +52,8 @@ class DeliveryRulesTest {
 	void ownActionsStaffAndDeskNeverGoBySms() {
 		// Confirmed immediately: the answer to the customer's own booking.
 		assertThat(DeliveryRules.sms(booked, BOOKING_CONFIRMED)).isEqualTo(Sms.NONE);
-		EnumSet<NotificationKind> others = EnumSet.complementOf(
-				EnumSet.of(CANCELLED_BY_SALON, RESCHEDULED_BY_SALON, BOOKING_CONFIRMED, BOOKING_REJECTED, BOOKING_EXPIRED));
+		EnumSet<NotificationKind> others = EnumSet.complementOf(EnumSet.of(CANCELLED_BY_SALON, RESCHEDULED_BY_SALON,
+				BOOKING_CONFIRMED, BOOKING_REJECTED, BOOKING_EXPIRED, BOOKED_BY_SALON));
 		for (NotificationKind kind : others) {
 			assertThat(DeliveryRules.sms(confirmed, kind)).as(kind.name()).isEqualTo(Sms.NONE);
 		}
@@ -60,14 +63,15 @@ class DeliveryRulesTest {
 	@Test
 	void smsDuringTheDayGoesOutImmediately() {
 		Instant nine = local("2026-12-01T09:00");
-		Instant lastMinute = local("2026-12-01T20:59");
+		// Decision 60's example: 21:00 is the last allowed time.
+		Instant lastMinute = local("2026-12-01T21:00");
 		assertThat(DeliveryRules.smsDueAt(nine, local("2026-12-10T10:00"), ISTANBUL)).isEqualTo(nine);
 		assertThat(DeliveryRules.smsDueAt(lastMinute, local("2026-12-10T10:00"), ISTANBUL)).isEqualTo(lastMinute);
 	}
 
 	@Test
 	void smsAtNightWaitsUntilNineUnlessTheAppointmentIsBeforeNoonNextMorning() {
-		Instant evening = local("2026-12-01T21:00");
+		Instant evening = local("2026-12-01T21:01");
 		assertThat(DeliveryRules.smsDueAt(evening, local("2026-12-02T11:59"), ISTANBUL)).isEqualTo(evening);
 		assertThat(DeliveryRules.smsDueAt(evening, local("2026-12-02T12:00"), ISTANBUL))
 			.isEqualTo(local("2026-12-02T09:00"));
@@ -96,6 +100,43 @@ class DeliveryRulesTest {
 		assertThat(DeliveryRules.urgencyStart(moved, old)).isEqualTo(old);
 		assertThat(DeliveryRules.urgencyStart(old, moved)).isEqualTo(old);
 		assertThat(DeliveryRules.urgencyStart(moved, null)).isEqualTo(moved);
+	}
+
+	@Test
+	void aReminderIsDue24HoursBeforeTheStart() {
+		assertThat(DeliveryRules.reminderDue(local("2026-12-05T14:00"), local("2026-12-01T10:00"), ISTANBUL))
+			.contains(local("2026-12-04T14:00"));
+	}
+
+	@Test
+	void noReminderWhenBookedOrLastScheduledLessThan24HoursAhead() {
+		assertThat(DeliveryRules.reminderDue(local("2026-12-05T14:00"), local("2026-12-04T14:01"), ISTANBUL)).isEmpty();
+		assertThat(DeliveryRules.reminderDue(local("2026-12-05T14:00"), local("2026-12-04T14:00"), ISTANBUL))
+			.contains(local("2026-12-04T14:00"));
+	}
+
+	@Test
+	void aReminderDueInQuietHoursMovesToTheEveningBefore() {
+		// Due 08:00 (quiet): the last allowed time before it is 21:00 the evening before (decision 60).
+		assertThat(DeliveryRules.reminderDue(local("2026-12-05T08:00"), local("2026-12-01T10:00"), ISTANBUL))
+			.contains(local("2026-12-03T21:00"));
+		// Due 22:30 (quiet): 21:00 the same evening.
+		assertThat(DeliveryRules.reminderDue(local("2026-12-05T22:30"), local("2026-12-01T10:00"), ISTANBUL))
+			.contains(local("2026-12-04T21:00"));
+	}
+
+	@Test
+	void aReminderThatWouldMoveBeforeTheBookingGoesOutAtNineInstead() {
+		// Booked 07:00 for 08:00 the next day: 21:00 the evening before is earlier than the booking.
+		assertThat(DeliveryRules.reminderDue(local("2026-12-05T08:00"), local("2026-12-04T07:00"), ISTANBUL))
+			.contains(local("2026-12-04T09:00"));
+	}
+
+	@Test
+	void outsideQuietHoursSendsNowAndInsideTheNextNine() {
+		assertThat(DeliveryRules.nextAllowed(local("2026-12-01T15:00"), ISTANBUL)).isEqualTo(local("2026-12-01T15:00"));
+		assertThat(DeliveryRules.nextAllowed(local("2026-12-01T23:00"), ISTANBUL)).isEqualTo(local("2026-12-02T09:00"));
+		assertThat(DeliveryRules.nextAllowed(local("2026-12-02T03:00"), ISTANBUL)).isEqualTo(local("2026-12-02T09:00"));
 	}
 
 	private static Instant local(String dateTime) {

@@ -6,8 +6,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 
 /**
- * Runs the {@link DeliveryWorker} every 10 seconds and {@link EventPublicationJobs} every 5
- * minutes. Disabled with {@code salon.notification.jobs.enabled=false} (tests run them directly).
+ * Runs the {@link DeliveryWorker} every 10 seconds, {@link ReminderJobs} every minute and
+ * {@link EventPublicationJobs} every 5 minutes. Disabled with {@code salon.notification.jobs.enabled=false} (tests run them directly).
  * Safe on several instances: claims use {@code FOR UPDATE SKIP LOCKED}.
  */
 @Configuration(proxyBeanMethods = false)
@@ -19,9 +19,17 @@ class NotificationScheduler {
 
 	private final EventPublicationJobs publications;
 
-	NotificationScheduler(DeliveryWorker worker, EventPublicationJobs publications) {
+	private final ReminderJobs reminders;
+
+	NotificationScheduler(DeliveryWorker worker, EventPublicationJobs publications, ReminderJobs reminders) {
 		this.worker = worker;
 		this.publications = publications;
+		this.reminders = reminders;
+	}
+
+	@Scheduled(fixedDelayString = "${salon.notification.jobs.reminder-interval:PT1M}", initialDelayString = "PT40S")
+	void sendReminders() {
+		reminders.sendDue();
 	}
 
 	@Scheduled(fixedDelayString = "${salon.notification.jobs.delivery-interval:PT10S}", initialDelayString = "PT20S")

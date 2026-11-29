@@ -87,13 +87,15 @@ public class NotificationDelivery extends BaseEntity {
 	/**
 	 * @param orderedAt when the change it announces happened: deliveries of one appointment to one
 	 * destination are sent in this order
+	 * @param dueAt now; for reminders after quiet hours (decision 50)
 	 */
-	public static NotificationDelivery push(Notification notification, UUID deviceId, Instant orderedAt, Instant now) {
+	public static NotificationDelivery push(Notification notification, UUID deviceId, Instant orderedAt, Instant dueAt,
+			Instant now) {
 		return new NotificationDelivery(notification, DeliveryChannel.PUSH, Objects.requireNonNull(deviceId),
-				orderedAt, now, now);
+				orderedAt, dueAt, now);
 	}
 
-	/** @param dueAt now, or later during quiet hours (decision 59) */
+	/** @param dueAt now, or later during quiet hours (decisions 50, 59) */
 	public static NotificationDelivery sms(Notification notification, Instant orderedAt, Instant dueAt, Instant now) {
 		return new NotificationDelivery(notification, DeliveryChannel.SMS, null, orderedAt, dueAt, now);
 	}

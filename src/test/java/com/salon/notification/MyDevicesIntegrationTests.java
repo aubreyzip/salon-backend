@@ -76,6 +76,27 @@ class MyDevicesIntegrationTests {
 	}
 
 	@Test
+	void atMostTenDevicesPerApplicationStayActive() throws Exception {
+		TestUser user = api.signUp("Many Devices User");
+		String first = read(register(user, "com.salon.customer", "ANDROID", UUID.randomUUID().toString()), "$.id");
+		for (int i = 0; i < 10; i++) {
+			register(user, "com.salon.customer", "ANDROID", UUID.randomUUID().toString()).andExpect(status().isOk());
+		}
+		register(user, "com.salon.staff", "ANDROID", UUID.randomUUID().toString()).andExpect(status().isOk());
+
+		// Decision 70: the least recently seen one is deactivated; other applications are counted apart.
+		assertThat(devices.findByUserIdAndActiveTrue(user.id())).hasSize(11)
+			.noneMatch(device -> device.getId().toString().equals(first));
+		assertThat(devices.findById(UUID.fromString(first)).orElseThrow().getDeactivatedAt()).isNotNull();
+
+		// Registering it again makes it the most recent: the next oldest is deactivated instead.
+		register(user, "com.salon.customer", "ANDROID", devices.findById(UUID.fromString(first)).orElseThrow().getToken())
+			.andExpect(status().isOk());
+		assertThat(devices.findById(UUID.fromString(first)).orElseThrow().isActive()).isTrue();
+		assertThat(devices.findByUserIdAndActiveTrue(user.id())).hasSize(11);
+	}
+
+	@Test
 	void invalidRegistrationsAreRejected() throws Exception {
 		TestUser user = api.signUp("Invalid Device User");
 		register(user, "com.salon.customer", "WINDOWS", "token").andExpect(status().isBadRequest());

@@ -1,6 +1,6 @@
 # ADR-0014: Notifications (Phase 5 decision register)
 
-- Status: **Accepted** (2026-11-10). Decisions 42–56 come from the 2026-11-08 review. The review answers were accepted as proposed on 2026-11-10 and are decisions 57–65. Decision 66 was added on 2026-11-15. To be implemented in Phase 5. Implemented so far: decisions 55, 56 and 64 (slice 1); decision 44 and the in-app part of 45 (slice 2: every appointment change creates persistent in-app notifications for the matrix recipients; push, SMS and delivery rows follow with the delivery worker). Decision 66 (staff hear about confirmed requests) amends 44 and is implemented. Slice 3: the in-app API (`GET /me/notifications`, `GET /me/notifications/unread-count`, `POST /me/notifications/{id}/read`). Slices 4 and 5 (2026-11-29): `notification_delivery` and the delivery worker (stage 2), `PushGateway` with a logging placeholder, push devices (`PUT`/`DELETE /me/devices`), reminder preferences (`GET`/`PUT /me/notification-preferences`, stored for the reminders), SMS cases and quiet hours (decisions 57, 59), scheduled resubmission of failed publications; see "Implementation notes" below.
+- Status: **Accepted** (2026-11-10). Decisions 42–56 come from the 2026-11-08 review. The review answers were accepted as proposed on 2026-11-10 and are decisions 57–65. Decision 66 was added on 2026-11-15, decisions 67–70 on 2026-11-29. To be implemented in Phase 5. Implemented so far: decisions 55, 56 and 64 (slice 1); decision 44 and the in-app part of 45 (slice 2: every appointment change creates persistent in-app notifications for the matrix recipients; push, SMS and delivery rows follow with the delivery worker). Decision 66 (staff hear about confirmed requests) amends 44 and is implemented. Slice 3: the in-app API (`GET /me/notifications`, `GET /me/notifications/unread-count`, `POST /me/notifications/{id}/read`). Slices 4 and 5 (2026-11-29): `notification_delivery` and the delivery worker (stage 2), `PushGateway` with a logging placeholder, push devices (`PUT`/`DELETE /me/devices`), reminder preferences (`GET`/`PUT /me/notification-preferences`, stored for the reminders), SMS cases and quiet hours (decisions 57, 59), scheduled resubmission of failed publications; see "Implementation notes" below. Decisions 67–70 are implemented. Slice 6: customer reminders (decisions 46, 60) with the reminder preferences (49, 58).
 - Date: 2026-11-08
 
 ## Context
@@ -183,23 +183,41 @@ The proposals were accepted unchanged.
 How the design above was built, including readings of the decisions that the text left open. Open points are listed in `docs/project-status.md`.
 
 - **Deliveries.** The listener creates them with the notification, in the same transaction: one push per **active device** of the recipient (every audience), and at most one SMS. A notification that already exists creates nothing, and partial unique indexes (`notification_id, device_id` for push, `notification_id` for SMS) back that up.
-- **SMS cases (decision 57).** Always: `CANCELLED_BY_SALON`, `RESCHEDULED_BY_SALON`. Fallback without an active push device: `BOOKING_REJECTED`, `BOOKING_EXPIRED`, and `BOOKING_CONFIRMED` **only when the salon confirmed a request**. A booking confirmed immediately answers the customer's own action, so it gets no SMS (reading of "no SMS for confirmations of the customer's own actions"). `BOOKED_BY_SALON` is not in the list, so it gets no SMS.
-- **Quiet hours (decision 59).** Allowed SMS times are 09:00–21:00 branch time (21:00 itself is quiet). During quiet hours an SMS goes out immediately only if the appointment starts before 12:00 on the coming morning, otherwise at 09:00. "The next day" is read as the morning that ends the quiet period, so it is the same date after midnight. For reschedules the earlier of the old and new start counts, because the customer may still come at the old time. Push is never delayed.
+- **SMS cases (decisions 57, 67, 68).** Always: `CANCELLED_BY_SALON`, `RESCHEDULED_BY_SALON`. Fallback without an active push device: `BOOKING_REJECTED`, `BOOKING_EXPIRED`, `BOOKED_BY_SALON` (68), and `BOOKING_CONFIRMED` **only when the salon confirmed a request** (67).
+- **Quiet hours (decisions 50, 59).** Allowed times are 09:00–21:00 branch time, both included (decision 60's example, "21:00 the evening before", makes 21:00 allowed; slice 4 had treated it as quiet). During quiet hours an SMS goes out immediately only if the appointment starts before 12:00 on the coming morning, otherwise at 09:00. "The next day" is read as the morning that ends the quiet period, so it is the same date after midnight. For reschedules the earlier of the old and new start counts, because the customer may still come at the old time. Push is never delayed.
 - **Worker.** Every 10 seconds (`salon.notification.jobs.*`):
   - claims due rows `FOR UPDATE SKIP LOCKED` (batches of 50) and sets a 5-minute lease;
   - resolves the token or verified phone number and renders the text at send time;
   - calls the provider outside any transaction;
   - records the result under a row lock, only if its claim is still current (a late result after a takeover is discarded).
-- **Skipped** (`SKIPPED`, with a code in `last_error`): account no longer active, device removed, deactivated or now registered by another user (`DEVICE_UNAVAILABLE`), no verified phone.
+- **Skipped** (`SKIPPED`, with a code in `last_error`): account no longer active, device removed, deactivated or now registered by another user (`DEVICE_UNAVAILABLE`), no verified phone, or the appointment it is about has started (`LAPSED`, decision 69).
 - **Failed** (`FAILED`): the sixth failed attempt, or a token the provider reports as invalid (no retry; the device is deactivated).
 - **Logging and metrics.** Provider errors are logged by exception type only, and failures are counted (`salon.notification.deliveries`, by channel and status).
 - **Ordering.** A delivery waits while an earlier one (by history time) to the same user, appointment, channel and device is `PENDING` or `SENDING`, including one waiting for a retry.
 - **Devices (decision 53).** `PUT /me/devices` is an upsert on (application id, token): it refreshes the device, or moves it to the caller. The token is never returned or logged (the delivery log stores the platform and the first six characters).
-  - Platforms: `IOS` and `ANDROID`.
+  - Platforms: `IOS` and `ANDROID` (`WEB` when the web client needs push, additively).
+  - At most 10 active devices per user and application (decision 70): registering another deactivates the least recently seen.
   - `DELETE` removes the row; its pending pushes are skipped.
-- **Preferences (decisions 49, 58).** `{"reminders": {"push", "sms"}}`, defaults both `true`; SMS reminders only apply while the user has no active push device (decision 57). They are stored now and used when reminders are built (decision 46).
+- **Preferences (decisions 49, 58).** `{"reminders": {"push", "sms"}}`, defaults both `true`; SMS reminders only apply while the user has no active push device (decision 57).
+- **Reminders (decisions 46, 60; slice 6).**
+  - One `reminder` row per appointment (`CUSTOMER_24H`). A second listener, `ReminderReconciliation`, reconciles it from the current appointment (`booking.AppointmentStates`) after booked, confirmed, rescheduled, cancelled, rejected and expired events, under a transaction-scoped advisory lock per appointment.
+  - Scheduled 24 hours before the start when the appointment is `CONFIRMED`, has an account-linked customer, and was booked, **confirmed** or last rescheduled at least 24 hours ahead (reading: a request confirmed less than 24 hours ahead gets no reminder, since the confirmation itself just told the customer). Otherwise `SKIPPED` (`BOOKED_LATE`); not confirmed: `CANCELLED` with the status as reason.
+  - Inside quiet hours the due time moves to 21:00 the evening before, or to 09:00 after it if that would be before the booking (decision 60).
+  - `ReminderJobs` (every minute) claims due rows `FOR UPDATE SKIP LOCKED` and checks again: still `CONFIRMED`, same start, start ahead, account active; otherwise `SKIPPED` (`START_CHANGED`, `STARTED`, `ACCOUNT_INACTIVE`, or the status). It creates an `APPOINTMENT_REMINDER` notification (one per reminder and start) and its deliveries: push if push reminders are on; SMS if SMS reminders are on and there is no active push device. If the job runs during quiet hours (a late run), the deliveries wait until 09:00.
+  - A reschedule schedules it again, also after it was sent for the old start.
 - **Listener failures.** `EventPublicationJobs` resubmits `FAILED` publications every 5 minutes, once they are at least 1 minute old and have fewer than 20 attempts (after that they stay `FAILED` and are logged). The staleness monitor marks publications stuck for 10 minutes in `PUBLISHED`, `PROCESSING` or `RESUBMITTED` as `FAILED`. Verified: a `FAILED` publication is handled again, and one at the cap is left alone.
 - **Placeholders** log masked destinations only. Before slice 4 they logged full phone numbers and email addresses; that is fixed, proven by a failing test first.
+
+## Amendment (decisions 67–70, accepted 2026-11-29)
+
+Accepted as recommended after slices 4 and 5:
+
+- **(67) No SMS for an immediate confirmation.** A booking confirmed immediately answers the customer's own action ("no SMS for confirmations of the customer's own actions", decision 57). The SMS fallback for "booking confirmed" applies when the salon confirms a request.
+- **(68) Salon bookings fall back to SMS (amends 57).** `BOOKED_BY_SALON` goes by SMS when the customer has no active push device, like the outcomes of a request: the customer may not know about the booking.
+- **(69) Lapsed appointment messages are skipped.** A push or SMS whose appointment has started when it is due (for example after retries) is `SKIPPED` (`LAPSED`).
+- **(70) Device limit.** At most 10 active push devices per user and application; registering another deactivates the least recently seen.
+
+Web push stays out until the web client needs it (a `WEB` platform, additively).
 
 ## Consequences
 

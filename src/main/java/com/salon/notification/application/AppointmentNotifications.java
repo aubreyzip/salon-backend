@@ -2,7 +2,6 @@ package com.salon.notification.application;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -18,13 +17,8 @@ import com.salon.identity.UserSummary;
 import com.salon.notification.application.AppointmentRecipients.Party;
 import com.salon.notification.application.AppointmentRecipients.Target;
 import com.salon.notification.domain.Notification;
-import com.salon.notification.domain.NotificationDelivery;
-import com.salon.notification.domain.NotificationDeliveryRepository;
 import com.salon.notification.domain.NotificationKind;
 import com.salon.notification.domain.NotificationRepository;
-import com.salon.notification.domain.PushDevice;
-import com.salon.notification.domain.PushDeviceRepository;
-import com.salon.salons.BranchInfo;
 import com.salon.salons.SalonDirectory;
 import com.salon.salons.SalonMembership;
 import com.salon.salons.SalonPermission;
@@ -63,21 +57,17 @@ class AppointmentNotifications {
 
 	private final NotificationRepository notifications;
 
-	private final NotificationDeliveryRepository deliveries;
-
-	private final PushDeviceRepository devices;
+	private final DeliveryPlanner planner;
 
 	private final Clock clock;
 
 	AppointmentNotifications(AppointmentHistory history, SalonDirectory salons, UserDirectory users,
-			NotificationRepository notifications, NotificationDeliveryRepository deliveries, PushDeviceRepository devices,
-			Clock clock) {
+			NotificationRepository notifications, DeliveryPlanner planner, Clock clock) {
 		this.history = history;
 		this.salons = salons;
 		this.users = users;
 		this.notifications = notifications;
-		this.deliveries = deliveries;
-		this.devices = devices;
+		this.planner = planner;
 		this.clock = clock;
 	}
 
@@ -102,33 +92,12 @@ class AppointmentNotifications {
 						recipient.kind(), change.id(), event.salonId(), event.branchId(), event.appointmentId(),
 						change.startAt(), change.previousStartAt(), change.reason(), now));
 				created++;
-				sends += planDeliveries(event, change, notification, now);
+				sends += planner.planChange(notification, DeliveryRules.sms(event, notification.getKind()),
+						DeliveryRules.urgencyStart(change.startAt(), change.previousStartAt()), change.occurredAt(), now);
 			}
 		}
 		log.debug("{} for appointment {}: {} notification(s), {} delivery(ies) created",
 				event.getClass().getSimpleName(), event.appointmentId(), created, sends);
-	}
-
-	/** Push to every active device; SMS where decision 57 asks for it, after quiet hours (59). */
-	private int planDeliveries(AppointmentEvent event, AppointmentHistory.Change change, Notification notification,
-			Instant now) {
-		List<PushDevice> active = devices.findByUserIdAndActiveTrue(notification.getUserId());
-		for (PushDevice device : active) {
-			deliveries.save(NotificationDelivery.push(notification, device.getId(), change.occurredAt(), now));
-		}
-		if (!DeliveryRules.sendsSms(DeliveryRules.sms(event, notification.getKind()), !active.isEmpty())) {
-			return active.size();
-		}
-		Instant dueAt = DeliveryRules.smsDueAt(now,
-				DeliveryRules.urgencyStart(change.startAt(), change.previousStartAt()), zone(event));
-		deliveries.save(NotificationDelivery.sms(notification, change.occurredAt(), dueAt, now));
-		return active.size() + 1;
-	}
-
-	private ZoneId zone(AppointmentEvent event) {
-		return salons.findBranch(event.salonId(), event.branchId())
-			.map(BranchInfo::timeZone)
-			.orElse(NotificationTexts.DEFAULT_ZONE);
 	}
 
 	private List<Recipient> recipients(AppointmentEvent event, AppointmentHistory.Change change) {

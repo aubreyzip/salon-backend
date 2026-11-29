@@ -18,11 +18,15 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * The signed-in user's push devices (ADR-0014 decision 53). A token is unique per application id;
  * registering it again refreshes it, or moves it to the signed-in user (shared devices), so the
- * previous user's notifications are no longer pushed to it. Tokens are never returned or logged.
+ * previous user's notifications are no longer pushed to it. At most ten devices per user and
+ * application stay active (decision 70). Tokens are never returned or logged.
  */
 @Service
 @Transactional
 public class MyDevices {
+
+	/** Active devices per user and application (decision 70); registering another deactivates the oldest. */
+	static final int MAX_ACTIVE_PER_APPLICATION = 10;
 
 	private final PushDeviceRepository devices;
 
@@ -70,6 +74,19 @@ public class MyDevices {
 			.param("now", now)
 			.query(UUID.class)
 			.single();
+		// Decision 70: the least recently seen beyond the limit stop receiving pushes.
+		jdbc.sql("""
+				UPDATE push_device SET active = FALSE, deactivated_at = :now, version = version + 1
+				WHERE id IN (SELECT id FROM push_device
+				             WHERE user_id = :userId AND application_id = :applicationId AND active
+				             ORDER BY last_seen_at DESC, id DESC
+				             OFFSET :limit)
+				""")
+			.param("now", now)
+			.param("userId", userId)
+			.param("applicationId", applicationId)
+			.param("limit", MAX_ACTIVE_PER_APPLICATION)
+			.update();
 		return view(devices.findById(id).orElseThrow());
 	}
 

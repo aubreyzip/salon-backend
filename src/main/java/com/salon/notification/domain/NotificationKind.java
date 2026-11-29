@@ -44,7 +44,10 @@ public enum NotificationKind {
 	DESK_CONFIRMATION_NEEDED(Audience.DESK, false, false),
 
 	/** Flagged by an emergency override (ADR-0012 decisions 21, 25, 26). Never shown to customers. */
-	DESK_NEEDS_ATTENTION(Audience.DESK, true, false);
+	DESK_NEEDS_ATTENTION(Audience.DESK, true, false),
+
+	/** The reminder 24 hours before a confirmed appointment (decision 46). */
+	APPOINTMENT_REMINDER(Audience.CUSTOMER, false, false);
 
 	public enum Audience {
 

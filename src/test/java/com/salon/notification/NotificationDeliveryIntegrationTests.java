@@ -233,6 +233,38 @@ class NotificationDeliveryIntegrationTests {
 	}
 
 	@Test
+	void aSalonBookingFallsBackToSmsWithoutAPushDevice() throws Exception {
+		// Decision 68: the customer may not know about a booking the salon made for them.
+		salon.booked(customer, ayse, at(DAY, "10:00"), cut);
+		UUID client = jdbc.queryForObject("SELECT id FROM salon_client WHERE salon_id = ? AND user_id = ?", UUID.class,
+				salon.salonId, customer.id());
+		salon.bookAtSalon(salon.owner, client, ayse, at(DAY, "12:00"), cut).andExpect(status().isCreated());
+		awaitListeners();
+
+		assertThat(deliveriesOf(customer)).extracting(this::kindOf).containsExactly(NotificationKind.BOOKED_BY_SALON);
+		assertThat(onlyDelivery(customer).getChannel()).isEqualTo(DeliveryChannel.SMS);
+	}
+
+	@Test
+	void aDeliveryForAnAppointmentThatHasStartedLapses() throws Exception {
+		String token = token("lapsed");
+		register(customer, "ANDROID", token);
+		salon.booked(customer, ayse, at(DAY, "10:00"), cut);
+		awaitListeners();
+		NotificationDelivery delivery = onlyDelivery(customer);
+		// As if its retries had run past the start (decision 69).
+		jdbc.update("UPDATE notification SET start_at = now() - interval '1 minute' WHERE id = ?",
+				delivery.getNotificationId());
+
+		worker.deliverDue();
+
+		NotificationDelivery lapsed = deliveries.findById(delivery.getId()).orElseThrow();
+		assertThat(lapsed.getStatus()).isEqualTo(DeliveryStatus.SKIPPED);
+		assertThat(lapsed.getLastError()).isEqualTo("LAPSED");
+		assertThat(push.sentTo(token)).isEmpty();
+	}
+
+	@Test
 	void failedAttemptsAreRetriedWithBackoffUntilTheyFail() throws Exception {
 		String token = token("failing");
 		register(customer, "ANDROID", token);

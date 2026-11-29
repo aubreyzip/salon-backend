@@ -41,7 +41,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <ol>
  * <li>A short transaction claims due deliveries ({@code FOR UPDATE SKIP LOCKED}, so several
  * instances never claim the same row), resolves the token or phone number and the text, and marks
- * them {@code SENDING} under a lease. Deliveries that no longer apply are {@code SKIPPED}.</li>
+ * them {@code SENDING} under a lease. Deliveries that no longer apply are {@code SKIPPED}, also
+ * when the appointment they are about has started (decision 69).</li>
  * <li>The provider is called, without a transaction.</li>
  * <li>A new short transaction records the result, if the claim is still current: {@code SUBMITTED},
  * or a retry with backoff ({@link NotificationDelivery#BACKOFF}), or {@code FAILED}.</li>
@@ -158,6 +159,11 @@ public class DeliveryWorker {
 			return Optional.empty();
 		}
 		Notification notification = notifications.findById(delivery.getNotificationId()).orElseThrow();
+		if (notification.getStartAt() != null && !notification.getStartAt().isAfter(now)) {
+			// The appointment has started: the message no longer helps (decision 69).
+			finish(delivery, d -> d.skip("LAPSED", now));
+			return Optional.empty();
+		}
 		NotificationTexts.Text text = texts.render(notification, NotificationTexts.TURKISH);
 		if (delivery.getChannel() == DeliveryChannel.PUSH) {
 			// The device may have been removed, deactivated or registered by another user since.
