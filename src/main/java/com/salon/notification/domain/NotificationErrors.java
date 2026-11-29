@@ -13,4 +13,9 @@ public final class NotificationErrors {
 		return new ApiException(HttpStatus.NOT_FOUND, "NOTIFICATION_NOT_FOUND", "The notification does not exist.");
 	}
 
+	/** Also for other users' devices. */
+	public static ApiException deviceNotFound() {
+		return new ApiException(HttpStatus.NOT_FOUND, "DEVICE_NOT_FOUND", "The device is not registered.");
+	}
+
 }

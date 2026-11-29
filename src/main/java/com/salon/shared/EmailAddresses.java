@@ -15,4 +15,13 @@ public final class EmailAddresses {
 		return email.strip().toLowerCase(Locale.ROOT);
 	}
 
+	/** Masks an address for logs, e.g. {@code a***@example.com}. */
+	public static String mask(String email) {
+		if (email == null) {
+			return "***";
+		}
+		int at = email.indexOf('@');
+		return at <= 0 ? "***" : email.charAt(0) + "***" + email.substring(at);
+	}
+
 }

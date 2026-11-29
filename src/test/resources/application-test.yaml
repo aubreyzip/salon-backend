@@ -9,3 +9,7 @@ salon:
     jobs:
       # Tests run the booking jobs directly (BookingJobs).
       enabled: false
+  notification:
+    jobs:
+      # Tests run the delivery worker and publication resubmission directly.
+      enabled: false

@@ -24,7 +24,7 @@ Binding decisions: `docs/adr/` (index: `docs/adr/README.md`). Read the relevant 
 ## Commands
 
 - Build and all tests: `./mvnw verify` (needs Docker running for Testcontainers)
-- Run locally: `./mvnw spring-boot:run -Dspring-boot.run.profiles=local` (starts `compose.yaml` PostgreSQL automatically). The `local` profile enables a throw-away JWT key and the logging email/SMS placeholders: verification codes appear in the application log.
+- Run locally: `./mvnw spring-boot:run -Dspring-boot.run.profiles=local` (starts `compose.yaml` PostgreSQL automatically). The `local` profile enables a throw-away JWT key and the logging email, SMS and push placeholders: verification codes appear in the application log (destinations are masked).
 - Run with a throwaway Testcontainers database instead: run `TestSalonBackendApplication` from the IDE (also uses `local`)
 - API docs while running: `/swagger-ui.html`, `/v3/api-docs`
 - Windows: use `mvnw.cmd`. `JAVA_HOME` must point to JDK 25.
@@ -41,12 +41,12 @@ Binding decisions: `docs/adr/` (index: `docs/adr/README.md`). Read the relevant 
 - Current modules and their public (root-package) APIs:
   - `identity`: accounts, tokens, security config. Public: `UserDirectory`, `UserSummary`.
   - `audit`: `AuditLog`, `AuditRecord`.
-  - `messaging`: `EmailGateway`, `SmsGateway` (logging placeholders until providers are chosen).
+  - `messaging`: `EmailGateway`, `SmsGateway`, `PushGateway` (`PushMessage`, `PushResult`: submitted or invalid token). Logging placeholders until providers are chosen; they log masked destinations only.
   - `salons` (package `com.salon.salons`): salons, branches, staff and roles, invitations, provinces. Public: `TenantAccess`, `SalonMembership`, `StaffRole`, `SalonPermission`, `PermissionScope`, `SalonDirectory` (salon, branch and staff facts plus `lockSalon`/`ensureModifiable` for other modules, `lockSalonShared` for bookings, `findActiveMember`/`findMembersWith` for notification recipients), `BranchInfo`, `StaffInfo`, extension point `BlockingAppointments` / `BlockingAppointment` (implemented by booking), `AppointmentConflicts` (the shared 409 and override), `ConflictOverride`.
   - `catalog`: service categories (platform taxonomy), sections, services, branch offerings, staff skills (ADR-0012). Public: `ServiceCatalog`, `BookingRequirements`.
   - `scheduling`: opening hours, special days, closures, working hours, time off, availability engine (ADR-0012). Public: `BookableSlots` (one exact start, customer or salon rules).
   - `booking`: appointments, salon clients, idempotency, lifecycle and expiry jobs (ADR-0013). Public: `AppointmentEvent` (domain events, ids only, each with the `historyEntryId` of its change), `AppointmentHistory` (reads that immutable entry; ADR-0014 decision 56).
-  - `notification`: in-app notifications from domain events and `/me/notifications` (ADR-0014); later push, SMS and email delivery. No public API: nothing depends on it. Notifications are user-scoped: load them by `(id, userId)`. It depends on `booking`, `salons` and `identity`.
+  - `notification`: in-app notifications from domain events, their push and SMS deliveries (`DeliveryWorker`), push devices and reminder preferences (ADR-0014). Endpoints: `/me/notifications`, `/me/devices`, `/me/notification-preferences`. No public API: nothing depends on it. Notifications and devices are user-scoped: load them by `(id, userId)`. It depends on `booking`, `salons`, `identity` and `messaging`.
 - Dependencies: `salons ← catalog ← scheduling ← booking`. Lower modules must not depend on higher ones.
 - Entities extend `BaseEntity` (UUIDv7 id assigned on construction, `@Version`). Inject `Clock` for "now".
 - Business errors: throw `ApiException(status, CODE, detail)`. Services that must persist state before failing (failed logins, code attempts) use `@Transactional(noRollbackFor = ApiException.class)`.
@@ -103,9 +103,10 @@ Binding decisions: `docs/adr/` (index: `docs/adr/README.md`). Read the relevant 
 
 ## Messaging rules (ADR-0011)
 
-- Email and SMS are currently sent synchronously inside the business transaction, through logging placeholders only. Never plug a real provider into that path: it would hold DB connections and the salon row lock during network calls, and could send messages for transactions that then roll back.
+- Identity and invitation emails and SMS are still sent synchronously inside the business transaction, through logging placeholders only (they move to the outbox later in Phase 5). Never plug a real provider into that path: it would hold DB connections and the salon row lock during network calls, and could send messages for transactions that then roll back.
 - Phase 5 moves delivery to an after-commit transactional outbox (Modulith event publication registry). Events carry ids only. Codes and tokens are minted at delivery time and stored only as hashes.
 - Appointment notifications (ADR-0014): `notification.AppointmentNotifications` is an `@ApplicationModuleListener` (after commit, async, own transaction, no network calls). It builds content from the history entry the event names, never from the current appointment; recipients follow decision 44 (`AppointmentRecipients`); notifications are unique per source, recipient and kind. Templates are `notification/messages_tr.properties` (MessageFormat: write a single quote as two). New kinds also extend `notification_kind_ck`.
+- Deliveries (outbox stage 2): the listener creates `notification_delivery` rows with each new notification: a push per active device, an SMS only in the cases of decision 57, due after quiet hours per decision 59 (`DeliveryRules`). Only `DeliveryWorker` calls `PushGateway`/`SmsGateway` for them: claim (`SKIP LOCKED`, lease) in one transaction, the provider call outside any transaction, the result in another, discarded if the claim was taken over. Tokens and phone numbers are resolved at send time and never stored in deliveries or logged; provider errors are logged by type only. A push is at most `SUBMITTED`, never "delivered".
 
 ## Testing rules
 
@@ -115,9 +116,9 @@ Binding decisions: `docs/adr/` (index: `docs/adr/README.md`). Read the relevant 
 - Booking tests use the `BookableSalon` fixture (`com.salon`): an approved salon open 09:00–18:00, `service`, `staff`, `member`, `bookingPolicy`, `book`/`booked`, `walkIn`, `bookAtSalon`, `at(day, "10:00")`, `DAY` (three days ahead).
 - `TenantIsolationIntegrationTests` resolves `{salon}`, `{branch}`, `{staff}`, `{service}`, `{section}`, `{offered}` (a service always offered at `{branch}`) and `{unknown}` (an id that exists nowhere) in paths and bodies. Endpoints that need an `Idempotency-Key` set the record's last flag. Matrix cases must be idempotent; deletes by id go in `deletesAreLimitedToMembersWithPermission`.
 - `TestBlockingAppointments` (`com.salon`, in the shared integration context) is a second source of blocking appointments next to booking, for appointments at arbitrary times: `add(salonId, branchId, staffId, [serviceIds,] start, blockEnd)`, `flagReason(id)`, `clear(salonId)` (call it in `@AfterEach`).
-- Booking jobs are disabled in tests (`salon.booking.jobs.enabled=false`); call `BookingJobs` directly. Check events with `@RecordApplicationEvents`. Module listeners run asynchronously after commit: before asserting their effects, wait until `event_publication` has no row with `completion_date IS NULL` (Awaitility, see `AppointmentNotificationIntegrationTests`), and do not assert the order of rows they create.
+- Booking and notification jobs are disabled in tests (`salon.booking.jobs.enabled=false`, `salon.notification.jobs.enabled=false`); call `BookingJobs`, `DeliveryWorker.deliverDue()` and `EventPublicationJobs` directly. The worker sends every due delivery in the shared database, so assert on your own users' deliveries. To skip waits (backoff, quiet hours), set `due_at` in the past with SQL. Never leave an `event_publication` incomplete: other tests wait for none. Check events with `@RecordApplicationEvents`. Module listeners run asynchronously after commit: before asserting their effects, wait until `event_publication` has no row with `completion_date IS NULL` (Awaitility, see `AppointmentNotificationIntegrationTests`), and do not assert the order of rows they create.
 - Availability tests: use dates a few days ahead (default policy: 60 minutes notice, 60 days advance). The engine itself is tested without Spring (`AvailabilityEngineTest`, including DST cases with `Europe/Berlin`).
-- Race tests use `Concurrently.run(...)` and assert on the database state afterwards. Simulate email outages with `RecordingEmailGateway.failDeliveryTo(email)` (always restore it in `finally`).
+- Race tests use `Concurrently.run(...)` and assert on the database state afterwards. Simulate email outages with `RecordingEmailGateway.failDeliveryTo(email)`, and SMS and push outages with `RecordingSmsGateway.failDeliveryTo(phone)` and `RecordingPushGateway.failDeliveryTo(token)` (always restore them in `finally`). `RecordingPushGateway` also has `reportInvalid(token)`, `duringNextSendTo(token, action)` and `sentTo(token)`.
 - Check database constraints by name with direct SQL (see `SalonDatabaseConstraintsIntegrationTests`).
 - Tests must not depend on execution order. Verify with `-Djunit.jupiter.testclass.order.default=org.junit.jupiter.api.ClassOrderer$Random -Djunit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random`.
 - Pure domain logic (especially the availability engine) gets plain unit tests without Spring.

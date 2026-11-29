@@ -1,6 +1,6 @@
 # Project status
 
-Last updated: 2026-11-15. Phases 0–4 are done and committed; Phase 4 is `b187eee`, and CI is green on it. Phase 5 decisions are in ADR-0014, accepted 2026-11-10 (decisions 42–65; 66 added 2026-11-15); Phase 5 is in progress: slice 1 is `d285bec`; slice 2 (in-app notifications) is `d8635f9`; decision 66 and slice 3 (in-app API) are uncommitted.
+Last updated: 2026-11-29. Phases 0–4 are done and committed; Phase 4 is `b187eee`, and CI is green on it. Phase 5 decisions are in ADR-0014, accepted 2026-11-10 (decisions 42–65; 66 added 2026-11-15); Phase 5 is in progress: slice 1 is `d285bec`; slice 2 (in-app notifications) is `d8635f9`; decision 66 and slice 3 (in-app API) are `d9c9cf8`; slices 4 and 5 (delivery worker, push devices, preferences) are uncommitted.
 
 Roadmap: `docs/architecture/initial-architecture-report.md` §14. Binding decisions: `docs/adr/` (index in `docs/adr/README.md`).
 
@@ -13,7 +13,7 @@ Roadmap: `docs/architecture/initial-architecture-report.md` §14. Binding decisi
 | 2. Salons and access (salons, branches, staff and roles, invitations, reactivation, review lifecycle, tenant isolation, branch scopes) | Done | `adc074b` |
 | 3. Catalog and scheduling (services, sections, offerings, staff skills, opening hours, special days, closures, working hours, time off, availability engine, appointment-conflict boundary) | Done (506 tests), ADR-0012 | `47e8537`, `ee1db7c`, `a088dca` |
 | 4. Booking (appointments, idempotency, lifecycle and expiry, salon clients, salon bookings, conflict override, events) | Done (680 tests, randomized-order run green), ADR-0013 | `b187eee` |
-| **5. Notifications (outbox, real providers)** | **In progress: slices 1 (booking follow-ups, event snapshots), 2 (in-app notifications) and 3 (in-app API) done** | `d285bec` (slice 1), `d8635f9` (slice 2) |
+| **5. Notifications (outbox, real providers)** | **In progress: slices 1 (booking follow-ups, event snapshots), 2 (in-app notifications), 3 (in-app API), 4 and 5 (delivery worker, devices, preferences) done** | `d285bec` (slice 1), `d8635f9` (slice 2), `d9c9cf8` (slice 3) |
 | 6. Discovery, favorites, reviews, media | Planned | — |
 | 7. Billing (iyzico, e-invoice) | Planned | — |
 | 8. Production hardening | Planned | — |
@@ -89,6 +89,22 @@ Done in slice 2: the `notification` module with an after-commit listener (`Appoi
 
 Done in slice 3: `GET /api/v1/me/notifications` (paged, newest first, rendered texts), `GET /api/v1/me/notifications/unread-count`, `POST /api/v1/me/notifications/{id}/read` (idempotent, user-scoped).
 
+Done in slices 4 and 5 (ADR-0014 "Implementation notes"):
+- **Delivery rows:** `notification_delivery`, created by the listener with each notification: a push per active device, and an SMS per decision 57, delayed by quiet hours per decision 59.
+- **Delivery worker** (`DeliveryWorker`, every 10 s):
+  - claims due rows with `SKIP LOCKED` under a 5-minute lease and calls the provider outside transactions;
+  - retries at 1 min, 5 min, 30 min, 2 h and 6 h, then marks the delivery failed;
+  - takes over expired leases and discards late results;
+  - keeps each appointment's deliveries in history order;
+  - skips inactive accounts, removed or moved devices and unverified phones;
+  - marks invalid tokens failed and deactivates the device.
+- **Push port:** `messaging.PushGateway` with a logging placeholder.
+- **Devices:** `PUT`/`DELETE /api/v1/me/devices` (an upsert per application id and token; a re-registered token moves to the caller).
+- **Preferences:** `GET`/`PUT /api/v1/me/notification-preferences` (reminder channels, defaults per decision 58; used once reminders exist).
+- **Listener failures:** failed publications are resubmitted every 5 minutes (`EventPublicationJobs`, up to 20 attempts), and stuck ones are marked failed after 10 minutes (staleness monitor).
+
+Next: slice 6 (customer reminders, decision 46), then staff tasks and the daily summary (52), `CLIENT_MANAGE` (54), identity and invitation messages through the outbox, retention (65).
+
 ## Work log
 
 | Date | Work | Commit |
@@ -108,7 +124,8 @@ Done in slice 3: `GET /api/v1/me/notifications` (paged, newest first, rendered t
 | 2026-11-10 | ADR-0014 accepted; review answers recorded as decisions 57–65 | `d285bec` |
 | 2026-11-10 | Phase 5 slice 1: salon cancel and reschedule end at the start (decisions 55, 64; defect proven by a failing test first); events carry `historyEntryId`, history entries gain the end and previous slot and are append-only (trigger), public `booking.AppointmentHistory` (decision 56); 3 new tests (683 total) | `d285bec` |
 | 2026-11-15 | Phase 5 slice 2: `notification` module; after-commit listener creates in-app notifications from the history entry for the decision 44 recipients (actor excluded, active accounts and memberships only, idempotent); Turkish templates; `SalonDirectory.findActiveMember`/`findMembersWith`; resubmission on restart enabled. Gap found in decision 44 (staff not told about confirmed requests), decided as 66. 18 new tests (701 total), randomized-order run green | `d8635f9` |
-| 2026-11-15 | Decision 66 (staff hear about confirmed requests; tests changed first, then the matrix). Phase 5 slice 3: `/me/notifications` list, unread count, mark as read; read time stored at database precision (the first response showed nanoseconds, later reads microseconds, caught by a test). 5 new tests (706 total), randomized-order run green | uncommitted |
+| 2026-11-15 | Decision 66 (staff hear about confirmed requests; tests changed first, then the matrix). Phase 5 slice 3: `/me/notifications` list, unread count, mark as read; read time stored at database precision (the first response showed nanoseconds, later reads microseconds, caught by a test). 5 new tests (706 total), randomized-order run green | `d9c9cf8` |
+| 2026-11-29 | Phase 5 slices 4 and 5: delivery rows and worker (claims, leases, backoff, ordering, skips, invalid tokens), `PushGateway`, `/me/devices`, `/me/notification-preferences`, SMS cases and quiet hours, scheduled resubmission and staleness. Defect fixed: the logging placeholders wrote full phone numbers and email addresses to the log (KVKK; proven by a failing test first). 29 new tests (735 total), randomized-order run green | uncommitted |
 
 ## Open product decisions
 
@@ -117,7 +134,12 @@ Done in slice 3: `GET /api/v1/me/notifications` (paged, newest first, rendered t
 | Editing walk-in client records | Not possible (create, list, read only) | Decided: new `CLIENT_MANAGE`, branch-scoped (ADR-0014 decisions 54, 63: owners, managers, receptionists); Phase 5 |
 | Merging duplicate client records (walk-in vs. linked) | Not merged | Later phase (ADR-0013) |
 | Salon cancelling a past, still confirmed appointment | Allowed until an outcome is recorded (deviates from decision 29) | Decided: only before the start (ADR-0014 decision 55); salon reschedules too (64); fixed in Phase 5 (`409 APPOINTMENT_ALREADY_STARTED`) |
-| Notifying customers of salon-side changes | In-app notifications per the recipient matrix (Phase 5 slice 2); no push, SMS or email yet | Decided: ADR-0014 decision 44; external channels in Phase 5 |
+| Notifying customers of salon-side changes | In-app notifications per the recipient matrix, plus push and SMS deliveries (decisions 45, 57, 59), sent through placeholder providers | Decided: ADR-0014 decisions 44, 45, 57; real providers after due diligence (43) |
+| SMS for an immediate booking confirmation | None: treated as a confirmation of the customer's own booking; SMS fallback only when the salon confirms a request (reading of decision 57) | Keep; confirm with the product owner |
+| SMS when the salon books for a customer (`BOOKED_BY_SALON`) | None (not listed in decision 57): in-app and push only | Recommended: SMS fallback without a push device, as for confirmations; needs a decision |
+| Lapsed appointment messages | A retried push or SMS for an appointment that has already started is still sent (retries end about 9 hours after the first attempt) | Recommended: skip appointment deliveries once the appointment has started; decide with reminders (slice 6) |
+| Devices per user | No limit | Recommended: cap active devices per user and application (e.g. 10, deactivate the oldest); before launch |
+| Web push | Not supported (`IOS`, `ANDROID` only) | Add a `WEB` platform when the web client needs push (additive) |
 | Stylist not told about a confirmed booking request | Fixed: the assigned staff member gets "New booking" when the salon confirms a request | Decided: ADR-0014 decision 66 (amends 44), 2026-11-15 |
 | Reminders for unrecorded outcomes (`awaitingOutcome`) | Filter only | Decided: staff task plus daily summary (ADR-0014 decisions 52, 61: task 2 h after the end, summary at 09:00); Phase 5 |
 | Branch-scoped managers | Managers are salon-wide | Keep, unless explicitly changed (ADR-0010) |
@@ -130,7 +152,7 @@ Done in slice 3: `GET /api/v1/me/notifications` (paged, newest first, rendered t
 
 ## Known limitations
 
-- **Messaging:** email and SMS are sent synchronously inside transactions, through logging placeholders only. Phase 5 replaces this with an after-commit outbox; until then, no real provider (ADR-0011).
+- **Messaging:** identity and invitation emails and SMS are still sent synchronously inside transactions, through logging placeholders only; they move to the outbox later in Phase 5 (ADR-0011). Appointment notifications already use the outbox. No real provider exists for any channel yet (ADR-0014 decision 43), and `DELIVERED` is never set (no provider receipts).
 - **Web refresh cookie:** the web cookie variant of the refresh endpoint is not built; refresh tokens are sent in the body (ADR-0003).
 - **Districts:** stored as free text; only the 81 provinces are reference data.
 - **Concurrency tests:** they use MockMvc in one JVM, not real HTTP. The salon row lock (now also taken `FOR SHARE` by every booking) and the booking path have not been load-tested (Phase 8).

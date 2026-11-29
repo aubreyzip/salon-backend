@@ -10,6 +10,13 @@ spring:
       # Outbox (ADR-0011, ADR-0014): publications whose listener failed or was interrupted by a
       # shutdown are resubmitted at startup. Listeners are idempotent.
       republish-outstanding-events-on-restart: true
+      # Publications stuck this long (a lost instance, a hung listener) are marked FAILED; the
+      # notification module resubmits failed ones every 5 minutes (EventPublicationJobs).
+      staleness:
+        check-interval: PT1M
+        published: PT10M
+        processing: PT10M
+        resubmitted: PT10M
   jpa:
     open-in-view: false
     hibernate:

@@ -1,6 +1,7 @@
 package com.salon;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -10,6 +11,9 @@ import java.util.regex.Pattern;
 
 import com.salon.messaging.EmailGateway;
 import com.salon.messaging.EmailMessage;
+import com.salon.messaging.PushGateway;
+import com.salon.messaging.PushMessage;
+import com.salon.messaging.PushResult;
 import com.salon.messaging.SmsGateway;
 import com.salon.messaging.SmsMessage;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -17,7 +21,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 
 /**
- * Replaces the email and SMS gateways with in-memory recorders so tests can read the codes sent.
+ * Replaces the email, SMS and push gateways with in-memory recorders so tests can read what was
+ * sent and simulate provider failures.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class RecordingMessagingConfiguration {
@@ -34,6 +39,12 @@ public class RecordingMessagingConfiguration {
 	@Primary
 	RecordingSmsGateway recordingSmsGateway() {
 		return new RecordingSmsGateway();
+	}
+
+	@Bean
+	@Primary
+	RecordingPushGateway recordingPushGateway() {
+		return new RecordingPushGateway();
 	}
 
 	private static Optional<String> extractCode(String text) {
@@ -83,9 +94,23 @@ public class RecordingMessagingConfiguration {
 
 		private final List<SmsMessage> sent = new CopyOnWriteArrayList<>();
 
+		private final Set<String> failingRecipients = ConcurrentHashMap.newKeySet();
+
 		@Override
 		public void send(SmsMessage message) {
+			if (failingRecipients.contains(message.to())) {
+				throw new IllegalStateException("Simulated SMS provider failure");
+			}
 			sent.add(message);
+		}
+
+		/** Makes sends to this number fail until {@link #restoreDeliveryTo} is called. */
+		public void failDeliveryTo(String to) {
+			failingRecipients.add(to);
+		}
+
+		public void restoreDeliveryTo(String to) {
+			failingRecipients.remove(to);
 		}
 
 		public List<SmsMessage> sentTo(String to) {
@@ -99,6 +124,61 @@ public class RecordingMessagingConfiguration {
 			}
 			String text = messages.getLast().text();
 			return extractCode(text).orElseThrow(() -> new AssertionError("No code in SMS: " + text));
+		}
+
+	}
+
+	/**
+	 * Records pushes per token. Tokens can be made to fail (a provider outage) or to be reported as
+	 * invalid.
+	 */
+	public static class RecordingPushGateway implements PushGateway {
+
+		private final List<PushMessage> sent = new CopyOnWriteArrayList<>();
+
+		private final Set<String> failingTokens = ConcurrentHashMap.newKeySet();
+
+		private final Set<String> invalidTokens = ConcurrentHashMap.newKeySet();
+
+		private final Map<String, Runnable> duringNextSend = new ConcurrentHashMap<>();
+
+		@Override
+		public PushResult send(PushMessage message) {
+			Runnable during = duringNextSend.remove(message.token());
+			if (during != null) {
+				during.run();
+			}
+			if (failingTokens.contains(message.token())) {
+				throw new IllegalStateException("Simulated push provider failure");
+			}
+			if (invalidTokens.contains(message.token())) {
+				return new PushResult.InvalidToken();
+			}
+			sent.add(message);
+			return new PushResult.Submitted("test-" + message.idempotencyKey());
+		}
+
+		/** Makes sends to this token fail until {@link #restoreDeliveryTo} is called. */
+		public void failDeliveryTo(String token) {
+			failingTokens.add(token);
+		}
+
+		public void restoreDeliveryTo(String token) {
+			failingTokens.remove(token);
+		}
+
+		/** The provider reports this token as unregistered from now on. */
+		public void reportInvalid(String token) {
+			invalidTokens.add(token);
+		}
+
+		/** Runs the action inside the next send to this token, e.g. to let another worker interfere. */
+		public void duringNextSendTo(String token, Runnable action) {
+			duringNextSend.put(token, action);
+		}
+
+		public List<PushMessage> sentTo(String token) {
+			return sent.stream().filter(message -> message.token().equals(token)).toList();
 		}
 
 	}

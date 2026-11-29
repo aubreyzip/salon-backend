@@ -27,7 +27,8 @@ public class NotificationTexts {
 
 	public static final Locale TURKISH = Locale.forLanguageTag("tr");
 
-	private static final ZoneId DEFAULT_ZONE = ZoneId.of("Europe/Istanbul");
+	/** For notifications without a branch. */
+	static final ZoneId DEFAULT_ZONE = ZoneId.of("Europe/Istanbul");
 
 	private final MessageSource messages;
 
