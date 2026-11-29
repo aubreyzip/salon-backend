@@ -47,7 +47,13 @@ public enum NotificationKind {
 	DESK_NEEDS_ATTENTION(Audience.DESK, true, false),
 
 	/** The reminder 24 hours before a confirmed appointment (decision 46). */
-	APPOINTMENT_REMINDER(Audience.CUSTOMER, false, false);
+	APPOINTMENT_REMINDER(Audience.CUSTOMER, false, false),
+
+	/** An ended appointment of the staff member still needs its outcome (decisions 52, 61). */
+	STAFF_OUTCOME_NEEDED(Audience.STAFF, false, false),
+
+	/** The daily count of a branch's appointments still needing an outcome (decisions 52, 61, 62). */
+	DESK_OUTCOMES_SUMMARY(Audience.DESK, false, false);
 
 	public enum Audience {
 
@@ -81,6 +87,14 @@ public enum NotificationKind {
 	/** Whether the change's reason is part of the message (ADR-0013 decision 34). */
 	public boolean showsReason() {
 		return showsReason;
+	}
+
+	/**
+	 * Whether a delivery that is still unsent when the appointment starts is skipped (decision 69).
+	 * Not for outcome tasks and summaries: they are about appointments that have ended.
+	 */
+	public boolean lapsesAtStart() {
+		return this != STAFF_OUTCOME_NEEDED && this != DESK_OUTCOMES_SUMMARY;
 	}
 
 	/** Whether the message names the start before the change (reschedules). */

@@ -74,6 +74,16 @@ class DeliveryPlanner {
 		return created;
 	}
 
+	/** Tasks and summaries for staff and desk: pushed, outside quiet hours (decision 50); never by SMS (57). */
+	int planNonUrgent(Notification notification, Instant now) {
+		Instant dueAt = DeliveryRules.nextAllowed(now, zone(notification));
+		List<PushDevice> active = devices.findByUserIdAndActiveTrue(notification.getUserId());
+		for (PushDevice device : active) {
+			deliveries.save(NotificationDelivery.push(notification, device.getId(), now, dueAt, now));
+		}
+		return active.size();
+	}
+
 	private ZoneId zone(Notification notification) {
 		UUID salonId = notification.getSalonId();
 		UUID branchId = notification.getBranchId();

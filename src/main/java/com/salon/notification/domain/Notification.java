@@ -38,6 +38,8 @@ public class Notification extends BaseEntity {
 
 	private String reason;
 
+	private Integer itemCount;
+
 	private Instant createdAt;
 
 	private Instant readAt;
@@ -68,6 +70,19 @@ public class Notification extends BaseEntity {
 		notification.startAt = startAt;
 		notification.previousStartAt = kind.showsPreviousStart() ? previousStartAt : null;
 		notification.reason = kind.showsReason() ? reason : null;
+		return notification;
+	}
+
+	/**
+	 * A count for a branch, e.g. the daily summary of open outcome tasks.
+	 * @param sourceId identifies the branch and period, so it is created once per recipient
+	 */
+	public static Notification forBranch(UUID userId, NotificationKind kind, UUID sourceId, UUID salonId,
+			UUID branchId, int itemCount, Instant now) {
+		Notification notification = new Notification(userId, kind, sourceId, now);
+		notification.salonId = salonId;
+		notification.branchId = branchId;
+		notification.itemCount = itemCount;
 		return notification;
 	}
 
@@ -115,6 +130,10 @@ public class Notification extends BaseEntity {
 
 	public String getReason() {
 		return reason;
+	}
+
+	public Integer getItemCount() {
+		return itemCount;
 	}
 
 	public Instant getCreatedAt() {

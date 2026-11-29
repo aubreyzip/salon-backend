@@ -62,10 +62,7 @@ class ReminderReconciliation {
 	}
 
 	void reconcile(UUID appointmentId) {
-		jdbc.sql("SELECT pg_advisory_xact_lock(:key)")
-			.param("key", appointmentId.getMostSignificantBits() ^ appointmentId.getLeastSignificantBits())
-			.query((rs, row) -> row)
-			.list();
+		AdvisoryLocks.lock(jdbc, appointmentId);
 		Optional<AppointmentStates.Current> found = appointments.find(appointmentId);
 		if (found.isEmpty() || found.get().customerUserId() == null) {
 			// Walk-in clients get no automated notifications (decision 47).

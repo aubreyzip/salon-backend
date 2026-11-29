@@ -69,7 +69,8 @@ public class NotificationTexts {
 	public Text render(Notification notification, Place place, Locale locale) {
 		String key = notification.getKind().name();
 		Object[] args = { place.salonName(), place.branchName(), format(notification.getStartAt(), place, locale),
-				format(notification.getPreviousStartAt(), place, locale) };
+				format(notification.getPreviousStartAt(), place, locale),
+				notification.getItemCount() == null ? "" : notification.getItemCount() };
 		String title = messages.getMessage(key + ".title", args, locale);
 		String body = messages.getMessage(key + ".body", args, locale);
 		if (notification.getReason() != null && !notification.getReason().isBlank()) {

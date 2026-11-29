@@ -159,7 +159,8 @@ public class DeliveryWorker {
 			return Optional.empty();
 		}
 		Notification notification = notifications.findById(delivery.getNotificationId()).orElseThrow();
-		if (notification.getStartAt() != null && !notification.getStartAt().isAfter(now)) {
+		if (notification.getKind().lapsesAtStart() && notification.getStartAt() != null
+				&& !notification.getStartAt().isAfter(now)) {
 			// The appointment has started: the message no longer helps (decision 69).
 			finish(delivery, d -> d.skip("LAPSED", now));
 			return Optional.empty();
