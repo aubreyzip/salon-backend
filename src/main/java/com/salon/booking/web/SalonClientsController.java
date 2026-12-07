@@ -16,6 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -52,6 +53,16 @@ class SalonClientsController {
 	ClientView create(@CurrentUserId UUID userId, @PathVariable UUID salonId,
 			@Valid @RequestBody ClientRequest request) {
 		return clients.create(salonId, userId, request.displayName().strip(), request.phone());
+	}
+
+	/**
+	 * Corrects a walk-in record (needs {@code CLIENT_MANAGE}). Replaces name and phone: an omitted
+	 * phone removes it. Account-linked clients are {@code 409 CLIENT_LINKED_TO_ACCOUNT}.
+	 */
+	@PutMapping("/{clientId}")
+	ClientView update(@CurrentUserId UUID userId, @PathVariable UUID salonId, @PathVariable UUID clientId,
+			@Valid @RequestBody ClientRequest request) {
+		return clients.update(salonId, clientId, userId, request.displayName().strip(), request.phone());
 	}
 
 	record ClientRequest(@NotBlank @Size(max = 100) String displayName, @Size(max = 30) String phone) {

@@ -11,6 +11,12 @@ public enum SalonPermission {
 	BILLING_VIEW, BILLING_MANAGE,
 
 	/** Emergency override of changes that conflict with appointments (ADR-0012 decision 25). */
-	APPOINTMENT_CONFLICT_OVERRIDE
+	APPOINTMENT_CONFLICT_OVERRIDE,
+
+	/**
+	 * Editing walk-in client records (name, phone; ADR-0014 decisions 54, 63). Branch-scoped holders
+	 * only for clients with an appointment in their branches, as for {@code CLIENT_VIEW}.
+	 */
+	CLIENT_MANAGE
 
 }

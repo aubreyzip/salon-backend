@@ -255,6 +255,9 @@ class TenantIsolationIntegrationTests {
 				new Endpoint(HttpMethod.GET, "/salons/{salon}/clients/{unknown}", null, 404, 404, 404, 403, 404, 401),
 				new Endpoint(HttpMethod.POST, "/salons/{salon}/clients", "{\"displayName\": \"Matrix Client\"}", 201,
 						201, 201, 201, 404, 401),
+				// Editing walk-in records needs CLIENT_MANAGE (ADR-0014 decisions 54, 63)
+				new Endpoint(HttpMethod.PUT, "/salons/{salon}/clients/{unknown}", "{\"displayName\": \"Matrix\"}",
+						404, 404, 404, 403, 404, 401),
 				// Salon-side availability (decision 20/37): unassigned receptionists and stylists without a
 				// staffId are outside their scope
 				new Endpoint(HttpMethod.GET,

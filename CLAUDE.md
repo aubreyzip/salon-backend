@@ -90,7 +90,7 @@ Binding decisions: `docs/adr/` (index: `docs/adr/README.md`). Read the relevant 
   - `requireForStaffResource`: one staff member's schedule or appointments in a branch (`*_ANY` or own via `*_OWN`).
   - `requireForStaffMember`: one staff member's resource without a branch, e.g. time off (`*_ANY` or own via `*_OWN`; branch-scoped members need a shared branch).
   - `requireAny`: salon-level work any one of several permissions allows (e.g. creating a walk-in client).
-  - Appointments: reads per `APPOINTMENT_VIEW_ANY` (covered branches) or `_OWN`; not visible means `404 APPOINTMENT_NOT_FOUND`. Changes via `requireForStaffResource(APPOINTMENT_MANAGE_ANY, _OWN)`. Clients need `CLIENT_VIEW`, branch-scoped holders only see clients with appointments in their branches (ADR-0013 decision 36).
+  - Appointments: reads per `APPOINTMENT_VIEW_ANY` (covered branches) or `_OWN`; not visible means `404 APPOINTMENT_NOT_FOUND`. Changes via `requireForStaffResource(APPOINTMENT_MANAGE_ANY, _OWN)`. Clients need `CLIENT_VIEW`, branch-scoped holders only see clients with appointments in their branches (ADR-0013 decision 36). Editing walk-in records needs `CLIENT_MANAGE` with the same branch rule; linked records are `409 CLIENT_LINKED_TO_ACCOUNT` (ADR-0014 decision 54).
   - Filter lists with `SalonMembership.branchRestriction()`.
   - Branch assignments never grant permissions.
 - Load tenant data by `(id, salonId)` (e.g. `findByIdAndSalonId`), never by id alone. Other tenants' resources return 404.

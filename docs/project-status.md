@@ -1,6 +1,6 @@
 # Project status
 
-Last updated: 2026-11-29. Phases 0–4 are done and committed; Phase 4 is `b187eee`, and CI is green on it. Phase 5 decisions are in ADR-0014, accepted 2026-11-10 (decisions 42–65; 66 added 2026-11-15); Phase 5 is in progress: slice 1 is `d285bec`; slice 2 (in-app notifications) is `d8635f9`; decision 66 and slice 3 (in-app API) are `d9c9cf8`; slices 4 and 5 (delivery worker, push devices, preferences) are `676ce5e`; decisions 67–70 and slice 6 (customer reminders) are `a025dbf`; slice 7 (staff outcome tasks, daily summary) is uncommitted.
+Last updated: 2026-11-29. Phases 0–4 are done and committed; Phase 4 is `b187eee`, and CI is green on it. Phase 5 decisions are in ADR-0014, accepted 2026-11-10 (decisions 42–65; 66 added 2026-11-15); Phase 5 is in progress: slice 1 is `d285bec`; slice 2 (in-app notifications) is `d8635f9`; decision 66 and slice 3 (in-app API) are `d9c9cf8`; slices 4 and 5 (delivery worker, push devices, preferences) are `676ce5e`; decisions 67–70 and slice 6 (customer reminders) are `a025dbf`; slice 7 (staff outcome tasks, daily summary) is `f3d4cb9`; slice 8 (`CLIENT_MANAGE`) is uncommitted.
 
 Roadmap: `docs/architecture/initial-architecture-report.md` §14. Binding decisions: `docs/adr/` (index in `docs/adr/README.md`).
 
@@ -13,7 +13,7 @@ Roadmap: `docs/architecture/initial-architecture-report.md` §14. Binding decisi
 | 2. Salons and access (salons, branches, staff and roles, invitations, reactivation, review lifecycle, tenant isolation, branch scopes) | Done | `adc074b` |
 | 3. Catalog and scheduling (services, sections, offerings, staff skills, opening hours, special days, closures, working hours, time off, availability engine, appointment-conflict boundary) | Done (506 tests), ADR-0012 | `47e8537`, `ee1db7c`, `a088dca` |
 | 4. Booking (appointments, idempotency, lifecycle and expiry, salon clients, salon bookings, conflict override, events) | Done (680 tests, randomized-order run green), ADR-0013 | `b187eee` |
-| **5. Notifications (outbox, real providers)** | **In progress: slices 1 (booking follow-ups, event snapshots), 2 (in-app notifications), 3 (in-app API), 4 and 5 (delivery worker, devices, preferences), 6 (customer reminders) and 7 (outcome tasks, daily summary) done** | `d285bec` (slice 1), `d8635f9` (slice 2), `d9c9cf8` (slice 3), `676ce5e` (slices 4, 5), `a025dbf` (slice 6) |
+| **5. Notifications (outbox, real providers)** | **In progress: slices 1 (booking follow-ups, event snapshots), 2 (in-app notifications), 3 (in-app API), 4 and 5 (delivery worker, devices, preferences), 6 (customer reminders), 7 (outcome tasks, daily summary) and 8 (`CLIENT_MANAGE`) done** | `d285bec` (slice 1), `d8635f9` (slice 2), `d9c9cf8` (slice 3), `676ce5e` (slices 4, 5), `a025dbf` (slice 6), `f3d4cb9` (slice 7) |
 | 6. Discovery, favorites, reviews, media | Planned | — |
 | 7. Billing (iyzico, e-invoice) | Planned | — |
 | 8. Production hardening | Planned | — |
@@ -112,7 +112,13 @@ Done in slice 7 (decisions 52, 61, 62):
 - **Tasks** (`StaffTasks`, every 5 minutes): a `staff_task` two hours after the end of a still-confirmed appointment, closed when the outcome is recorded. The assigned staff member gets an in-app notification and a push (outside quiet hours).
 - **Daily summary:** from 09:00 branch time, the branch's desk members get the count of outcomes outstanding since before 09:00, once a day, if there are any.
 
-Next: `CLIENT_MANAGE` (decision 54), identity and invitation messages through the outbox, retention (65).
+Done in slice 8 (decisions 54, 63): `PUT /api/v1/salons/{salonId}/clients/{clientId}` edits a walk-in record's name and phone with the new `CLIENT_MANAGE`.
+- Granted to owners, managers and receptionists.
+- Receptionists may edit only clients with an appointment in their branches.
+- Account-linked records are `409 CLIENT_LINKED_TO_ACCOUNT`.
+- Edits are audited with the changed field names only.
+
+Next: identity and invitation messages through the outbox (slice 9), retention (65, slice 10).
 
 ## Work log
 
@@ -136,13 +142,15 @@ Next: `CLIENT_MANAGE` (decision 54), identity and invitation messages through th
 | 2026-11-15 | Decision 66 (staff hear about confirmed requests; tests changed first, then the matrix). Phase 5 slice 3: `/me/notifications` list, unread count, mark as read; read time stored at database precision (the first response showed nanoseconds, later reads microseconds, caught by a test). 5 new tests (706 total), randomized-order run green | `d9c9cf8` |
 | 2026-11-29 | Phase 5 slices 4 and 5: delivery rows and worker (claims, leases, backoff, ordering, skips, invalid tokens), `PushGateway`, `/me/devices`, `/me/notification-preferences`, SMS cases and quiet hours, scheduled resubmission and staleness. Defect fixed: the logging placeholders wrote full phone numbers and email addresses to the log (KVKK; proven by a failing test first). 29 new tests (735 total), randomized-order run green | `676ce5e` |
 | 2026-11-29 | Decisions 67–70 (accepted recommendations: no SMS for immediate confirmations, SMS fallback for salon bookings, lapsed deliveries skipped, device limit). Phase 5 slice 6: customer reminders (reconciliation from the current appointment, send-time checks, preferences, quiet hours); `booking.AppointmentStates`. 21:00 counted as quiet until now, against decision 60's example (rule tests changed first). 22 new tests (757 total), randomized-order run green | `a025dbf` |
-| 2026-11-29 | Phase 5 slice 7: staff outcome tasks (2 h after the end, closed by the outcome, per-appointment lock), the desk's daily summary (09:00 branch time, count of open tasks, `notification.item_count`), `AppointmentStates.findAwaitingOutcome`. Found while building: the lapse rule (decision 69) would have skipped every task push, since tasks are about ended appointments; kinds now opt out. 6 new tests (763 total), randomized-order run green | uncommitted |
+| 2026-11-29 | Phase 5 slice 7: staff outcome tasks (2 h after the end, closed by the outcome, per-appointment lock), the desk's daily summary (09:00 branch time, count of open tasks, `notification.item_count`), `AppointmentStates.findAwaitingOutcome`. Found while building: the lapse rule (decision 69) would have skipped every task push, since tasks are about ended appointments; kinds now opt out. 6 new tests (763 total), randomized-order run green | `f3d4cb9` |
+| 2026-11-29 | Phase 5 slice 8: `CLIENT_MANAGE` (owners, managers, receptionists) and `PUT /salons/{id}/clients/{clientId}` for walk-in records; branch rule as for reads, linked records `409`, audit without personal data; one new tenant isolation case (345 tests in that class). Tests written first (6 failed with `405`); `StaffRoleTest` updated for the new permission. 12 new tests (6 endpoint tests, 6 tenant isolation cases; 775 total), randomized-order run green | uncommitted |
 
 ## Open product decisions
 
 | Topic | Current behavior | Recommendation / when |
 |---|---|---|
-| Editing walk-in client records | Not possible (create, list, read only) | Decided: new `CLIENT_MANAGE`, branch-scoped (ADR-0014 decisions 54, 63: owners, managers, receptionists); Phase 5 |
+| Editing walk-in client records | `CLIENT_MANAGE` (owners, managers, receptionists, branch-scoped) edits name and phone (slice 8) | Decided: ADR-0014 decisions 54, 63 |
+| Receptionist editing a walk-in they just created | Not possible until it has an appointment in their branch (same rule as reading it, decision 36) | Keep: the record becomes editable with its first booking |
 | Merging duplicate client records (walk-in vs. linked) | Not merged | Later phase (ADR-0013) |
 | Salon cancelling a past, still confirmed appointment | Allowed until an outcome is recorded (deviates from decision 29) | Decided: only before the start (ADR-0014 decision 55); salon reschedules too (64); fixed in Phase 5 (`409 APPOINTMENT_ALREADY_STARTED`) |
 | Notifying customers of salon-side changes | In-app notifications per the recipient matrix, plus push and SMS deliveries (decisions 45, 57, 59), sent through placeholder providers | Decided: ADR-0014 decisions 44, 45, 57; real providers after due diligence (43) |

@@ -9,6 +9,7 @@ import static com.salon.salons.SalonPermission.APPOINTMENT_MANAGE_OWN;
 import static com.salon.salons.SalonPermission.APPOINTMENT_VIEW_ANY;
 import static com.salon.salons.SalonPermission.APPOINTMENT_VIEW_OWN;
 import static com.salon.salons.SalonPermission.BILLING_MANAGE;
+import static com.salon.salons.SalonPermission.CLIENT_MANAGE;
 import static com.salon.salons.SalonPermission.CLIENT_VIEW;
 import static com.salon.salons.SalonPermission.SCHEDULE_MANAGE_OWN;
 
@@ -28,7 +29,7 @@ public enum StaffRole {
 	MANAGER(3, PermissionScope.SALON, EnumSet.complementOf(EnumSet.of(BILLING_MANAGE))),
 
 	RECEPTIONIST(2, PermissionScope.ASSIGNED_BRANCHES, EnumSet.of(APPOINTMENT_VIEW_ANY, APPOINTMENT_MANAGE_ANY,
-			CLIENT_VIEW)),
+			CLIENT_VIEW, CLIENT_MANAGE)),
 
 	STAFF(1, PermissionScope.ASSIGNED_BRANCHES, EnumSet.of(SCHEDULE_MANAGE_OWN, APPOINTMENT_VIEW_OWN,
 			APPOINTMENT_MANAGE_OWN));

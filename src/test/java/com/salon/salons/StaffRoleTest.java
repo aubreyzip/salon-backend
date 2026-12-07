@@ -19,7 +19,7 @@ class StaffRoleTest {
 				SalonPermission.SCHEDULE_MANAGE_ANY, SalonPermission.SCHEDULE_MANAGE_OWN,
 				SalonPermission.APPOINTMENT_VIEW_ANY, SalonPermission.APPOINTMENT_VIEW_OWN,
 				SalonPermission.APPOINTMENT_MANAGE_ANY, SalonPermission.APPOINTMENT_MANAGE_OWN,
-				SalonPermission.CLIENT_VIEW, SalonPermission.BILLING_VIEW,
+				SalonPermission.CLIENT_VIEW, SalonPermission.CLIENT_MANAGE, SalonPermission.BILLING_VIEW,
 				SalonPermission.APPOINTMENT_CONFLICT_OVERRIDE);
 	}
 
@@ -33,7 +33,7 @@ class StaffRoleTest {
 	void receptionistsHandleAppointmentsAndClientsButNotSetup() {
 		assertThat(StaffRole.RECEPTIONIST.permissions()).containsExactlyInAnyOrder(
 				SalonPermission.APPOINTMENT_VIEW_ANY, SalonPermission.APPOINTMENT_MANAGE_ANY,
-				SalonPermission.CLIENT_VIEW);
+				SalonPermission.CLIENT_VIEW, SalonPermission.CLIENT_MANAGE);
 	}
 
 	@Test

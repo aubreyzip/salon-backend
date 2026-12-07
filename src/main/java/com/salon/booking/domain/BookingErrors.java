@@ -18,6 +18,12 @@ public final class BookingErrors {
 		return new ApiException(HttpStatus.NOT_FOUND, "CLIENT_NOT_FOUND", "The client does not exist.");
 	}
 
+	/** Linked records show the customer's account data (ADR-0014 decision 54). */
+	public static ApiException clientLinkedToAccount() {
+		return new ApiException(HttpStatus.CONFLICT, "CLIENT_LINKED_TO_ACCOUNT",
+				"This client has an account; their name and phone come from it and cannot be edited here.");
+	}
+
 	public static ApiException branchNotFound() {
 		return new ApiException(HttpStatus.NOT_FOUND, "BRANCH_NOT_FOUND", "The branch does not exist.");
 	}

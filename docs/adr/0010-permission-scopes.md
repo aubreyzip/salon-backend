@@ -53,7 +53,7 @@ What is salon-level (no branch scope):
 
 ## Open decisions for later phases
 
-- **Client privacy (decided in Phase 4, ADR-0013 decision 36):** `CLIENT_VIEW` holders see clients; branch-scoped holders (receptionists) only clients with an appointment in their branches (via `branchRestriction()`), and owners and managers see all. Members without `CLIENT_VIEW` (stylists) see a client's name and phone only on appointments they may view.
+- **Client privacy (decided in Phase 4, ADR-0013 decision 36):** `CLIENT_VIEW` holders see clients; branch-scoped holders (receptionists) only clients with an appointment in their branches (via `branchRestriction()`), and owners and managers see all. Members without `CLIENT_VIEW` (stylists) see a client's name and phone only on appointments they may view. `CLIENT_MANAGE` (ADR-0014 decisions 54, 63: owners, managers, receptionists) edits walk-in records with the same branch rule.
 - **Inactive branches (decided in Phase 3, ADR-0012 decisions 1 and 22):** they can be fully configured (offerings, hours, schedules) and are not public. Their appointments stay; deactivation does not cancel them or change read access. Branch-scoped members keep reading a branch's appointment history only while their membership is active, their assignment to that branch exists, and they hold the read permission. These are the normal rules of this ADR; inactive branches get no exception.
 
 ## Phase 4 usage (ADR-0012 decision 25, ADR-0013)
