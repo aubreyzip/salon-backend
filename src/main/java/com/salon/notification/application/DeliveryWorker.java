@@ -11,8 +11,13 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 
+import com.salon.identity.AccountMessageRequested;
+import com.salon.identity.AccountMessages;
 import com.salon.identity.UserDirectory;
 import com.salon.identity.UserSummary;
+import com.salon.messaging.EmailGateway;
+import com.salon.messaging.EmailMessage;
+import com.salon.messaging.OutgoingMessage;
 import com.salon.messaging.PushGateway;
 import com.salon.messaging.PushMessage;
 import com.salon.messaging.PushResult;
@@ -20,12 +25,15 @@ import com.salon.messaging.SmsGateway;
 import com.salon.messaging.SmsMessage;
 import com.salon.notification.domain.DeliveryChannel;
 import com.salon.notification.domain.DeliveryStatus;
+import com.salon.notification.domain.MessageKind;
 import com.salon.notification.domain.Notification;
 import com.salon.notification.domain.NotificationDelivery;
 import com.salon.notification.domain.NotificationDeliveryRepository;
 import com.salon.notification.domain.NotificationRepository;
 import com.salon.notification.domain.PushDevice;
 import com.salon.notification.domain.PushDeviceRepository;
+import com.salon.salons.InvitationMessages;
+import com.salon.shared.EmailAddresses;
 import com.salon.shared.PhoneNumbers;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
@@ -52,6 +60,12 @@ import org.springframework.transaction.support.TransactionTemplate;
  * appointment's deliveries to one destination are sent in history order: a later one waits while an
  * earlier one is unfinished. Scheduling is in {@code NotificationScheduler}; tests call
  * {@link #deliverDue()} directly.
+ * <p>
+ * Account messages (ADR-0011) are built in step 1 by the module that owns them
+ * ({@link AccountMessages}, {@link InvitationMessages}), which mints a new code or token and stores
+ * its hash in the claiming transaction. The secret exists only in memory until it is sent, and a
+ * retry mints a new one, so the secret of a failed send never works. Messages that no longer apply
+ * (a code replaced or used, an invitation cancelled) are skipped.
  */
 @Service
 public class DeliveryWorker {
@@ -80,6 +94,12 @@ public class DeliveryWorker {
 
 	private final SmsGateway sms;
 
+	private final EmailGateway emails;
+
+	private final AccountMessages accountMessages;
+
+	private final InvitationMessages invitationMessages;
+
 	private final JdbcClient jdbc;
 
 	private final TransactionTemplate transactions;
@@ -90,6 +110,7 @@ public class DeliveryWorker {
 
 	DeliveryWorker(NotificationDeliveryRepository deliveries, NotificationRepository notifications,
 			PushDeviceRepository devices, UserDirectory users, NotificationTexts texts, PushGateway push, SmsGateway sms,
+			EmailGateway emails, AccountMessages accountMessages, InvitationMessages invitationMessages,
 			JdbcClient jdbc, PlatformTransactionManager transactionManager, MeterRegistry meters, Clock clock) {
 		this.deliveries = deliveries;
 		this.notifications = notifications;
@@ -98,6 +119,9 @@ public class DeliveryWorker {
 		this.texts = texts;
 		this.push = push;
 		this.sms = sms;
+		this.emails = emails;
+		this.accountMessages = accountMessages;
+		this.invitationMessages = invitationMessages;
 		this.jdbc = jdbc;
 		this.transactions = new TransactionTemplate(transactionManager);
 		this.meters = meters;
@@ -153,6 +177,9 @@ public class DeliveryWorker {
 			finish(delivery, d -> d.attemptFailed("LEASE_EXPIRED", now));
 			return Optional.empty();
 		}
+		if (delivery.getMessageKind() != null) {
+			return prepareAccountMessage(delivery, now);
+		}
 		Optional<UserSummary> user = users.find(delivery.getUserId()).filter(UserSummary::active);
 		if (user.isEmpty()) {
 			finish(delivery, d -> d.skip("ACCOUNT_INACTIVE", now));
@@ -191,6 +218,24 @@ public class DeliveryWorker {
 		return Optional.of(new Send(delivery.getId(), claim, null, new SmsMessage(phone, text.body()), null));
 	}
 
+	/** Builds the message now, minting its code or token, or skips it when it no longer applies. */
+	private Optional<Send> prepareAccountMessage(NotificationDelivery delivery, Instant now) {
+		MessageKind kind = delivery.getMessageKind();
+		Optional<OutgoingMessage> message = kind == MessageKind.STAFF_INVITATION
+				? invitationMessages.prepare(delivery.getSourceId()).map(OutgoingMessage.class::cast)
+				: accountMessages.prepare(AccountMessageRequested.Kind.valueOf(kind.name()), delivery.getSourceId());
+		if (message.isEmpty()) {
+			finish(delivery, d -> d.skip("NO_LONGER_VALID", now));
+			return Optional.empty();
+		}
+		String masked = switch (message.get()) {
+			case EmailMessage email -> EmailAddresses.mask(email.to());
+			case SmsMessage text -> PhoneNumbers.mask(text.to());
+		};
+		UUID claim = delivery.claim(masked, now, LEASE);
+		return Optional.of(new Send(delivery.getId(), claim, null, message.get(), null));
+	}
+
 	/** Outside any transaction. Provider errors are logged by type only: their text may hold personal data. */
 	private Outcome send(Send send) {
 		try {
@@ -200,7 +245,10 @@ public class DeliveryWorker {
 					case PushResult.InvalidToken invalid -> new Outcome.InvalidToken();
 				};
 			}
-			sms.send(send.sms());
+			switch (send.message()) {
+				case EmailMessage email -> emails.send(email);
+				case SmsMessage text -> sms.send(text);
+			}
 			return new Outcome.Submitted(null);
 		}
 		catch (RuntimeException ex) {
@@ -255,8 +303,11 @@ public class DeliveryWorker {
 	private record Claimed(List<Send> sends, int handled) {
 	}
 
-	/** One provider call. Holds the token or phone number in memory only. */
-	private record Send(UUID deliveryId, UUID claimId, PushMessage push, SmsMessage sms, UUID deviceId) {
+	/**
+	 * One provider call: a push, or an email or SMS. Holds the token, phone number, email address and
+	 * any code in memory only.
+	 */
+	private record Send(UUID deliveryId, UUID claimId, PushMessage push, OutgoingMessage message, UUID deviceId) {
 
 		@Override
 		public String toString() {

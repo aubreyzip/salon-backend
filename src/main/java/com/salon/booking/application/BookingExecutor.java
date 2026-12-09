@@ -22,9 +22,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <li>"any staff member" (decision 28): if the exclusion constraint rejects the picked staff
  * member (a concurrent booking won), the next candidate is tried, at most {@value #MAX_ATTEMPTS}
  * attempts in total;</li>
- * <li>deadlocks: PostgreSQL can deadlock concurrent inserts that conflict on an exclusion constraint
- * (each waits for the other's uncommitted row); it aborts one, which is retried and then sees the
- * winner;</li>
+ * <li>deadlocks and serialization failures are retried. Concurrent writes for one staff member no
+ * longer deadlock on the exclusion constraint, since {@link StaffLocks} lets them reach it one at a
+ * time; the retry covers anything else;</li>
  * <li>constraint violations become {@code 409 SLOT_UNAVAILABLE} or {@code 409 CUSTOMER_OVERLAP}.</li>
  * </ul>
  */

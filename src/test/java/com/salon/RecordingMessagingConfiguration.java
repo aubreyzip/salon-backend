@@ -23,6 +23,10 @@ import org.springframework.context.annotation.Primary;
 /**
  * Replaces the email, SMS and push gateways with in-memory recorders so tests can read what was
  * sent and simulate provider failures.
+ * <p>
+ * Account messages (codes, invitations) go through the outbox (ADR-0011): the email and SMS
+ * recorders flush it ({@link TestOutbox#flush()}) before every read, so tests see what has been
+ * delivered by then.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class RecordingMessagingConfiguration {
@@ -47,7 +51,8 @@ public class RecordingMessagingConfiguration {
 		return new RecordingPushGateway();
 	}
 
-	private static Optional<String> extractCode(String text) {
+	/** The six-digit code in a message text. */
+	public static Optional<String> extractCode(String text) {
 		Matcher matcher = CODE.matcher(text);
 		return matcher.find() ? Optional.of(matcher.group(1)) : Optional.empty();
 	}
@@ -56,14 +61,30 @@ public class RecordingMessagingConfiguration {
 
 		private final List<EmailMessage> sent = new CopyOnWriteArrayList<>();
 
+		private final List<EmailMessage> failed = new CopyOnWriteArrayList<>();
+
 		private final Set<String> failingRecipients = ConcurrentHashMap.newKeySet();
+
+		private volatile Runnable beforeRead = () -> {
+		};
 
 		@Override
 		public void send(EmailMessage message) {
 			if (failingRecipients.contains(message.to())) {
+				failed.add(message);
 				throw new IllegalStateException("Simulated email provider failure for " + message.to());
 			}
 			sent.add(message);
+		}
+
+		void flushBeforeReading(Runnable flush) {
+			this.beforeRead = flush;
+		}
+
+		/** Messages the provider was asked to send but failed on ({@link #failDeliveryTo}). */
+		public List<EmailMessage> failedTo(String to) {
+			beforeRead.run();
+			return failed.stream().filter(message -> message.to().equals(to)).toList();
 		}
 
 		/** Makes sends to this (normalized) address fail until {@link #restoreDeliveryTo} is called. */
@@ -76,6 +97,7 @@ public class RecordingMessagingConfiguration {
 		}
 
 		public List<EmailMessage> sentTo(String to) {
+			beforeRead.run();
 			return sent.stream().filter(message -> message.to().equals(to)).toList();
 		}
 
@@ -94,11 +116,21 @@ public class RecordingMessagingConfiguration {
 
 		private final List<SmsMessage> sent = new CopyOnWriteArrayList<>();
 
+		private final List<SmsMessage> failed = new CopyOnWriteArrayList<>();
+
 		private final Set<String> failingRecipients = ConcurrentHashMap.newKeySet();
+
+		private volatile Runnable beforeRead = () -> {
+		};
+
+		void flushBeforeReading(Runnable flush) {
+			this.beforeRead = flush;
+		}
 
 		@Override
 		public void send(SmsMessage message) {
 			if (failingRecipients.contains(message.to())) {
+				failed.add(message);
 				throw new IllegalStateException("Simulated SMS provider failure");
 			}
 			sent.add(message);
@@ -113,7 +145,14 @@ public class RecordingMessagingConfiguration {
 			failingRecipients.remove(to);
 		}
 
+		/** Messages the provider was asked to send but failed on ({@link #failDeliveryTo}). */
+		public List<SmsMessage> failedTo(String to) {
+			beforeRead.run();
+			return failed.stream().filter(message -> message.to().equals(to)).toList();
+		}
+
 		public List<SmsMessage> sentTo(String to) {
+			beforeRead.run();
 			return sent.stream().filter(message -> message.to().equals(to)).toList();
 		}
 

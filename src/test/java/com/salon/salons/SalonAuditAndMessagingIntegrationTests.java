@@ -98,8 +98,12 @@ class SalonAuditAndMessagingIntegrationTests {
 			.isZero();
 	}
 
+	/**
+	 * ADR-0011: the invitation email goes out after commit, so a provider outage no longer fails or
+	 * rolls back the staff creation. The email is retried by the delivery worker.
+	 */
 	@Test
-	void failedInvitationEmailRollsBackTheWholeStaffCreation() throws Exception {
+	void aProviderOutageNoLongerFailsTheStaffCreation() throws Exception {
 		TestUser owner = api.signUp("Owner");
 		UUID salonId = api.createSalon(owner, "Email Down");
 		String unreachable = TestApi.uniqueEmail();
@@ -108,23 +112,24 @@ class SalonAuditAndMessagingIntegrationTests {
 			api.post(owner.accessToken(), "/api/v1/salons/" + salonId + "/staff", """
 					{"displayName": "New", "role": "STAFF", "bookable": true, "inviteEmail": "%s"}
 					""".formatted(unreachable))
-				.andExpect(status().isInternalServerError())
-				.andExpect(jsonPath("$.code").value("INTERNAL_ERROR"));
+				.andExpect(status().isCreated());
+			assertThat(emails.failedTo(unreachable)).hasSize(1);
 		}
 		finally {
 			emails.restoreDeliveryTo(unreachable);
 		}
 
-		api.get(owner.accessToken(), "/api/v1/salons/" + salonId + "/staff").andExpect(jsonPath("$", hasSize(1)));
+		api.get(owner.accessToken(), "/api/v1/salons/" + salonId + "/staff").andExpect(jsonPath("$", hasSize(2)));
 		assertThat(jdbc.queryForObject("SELECT count(*) FROM staff_invitation WHERE salon_id = ?", Integer.class,
 				salonId))
-			.isZero();
+			.isOne();
 		assertThat(auditRows(salonId)).extracting(AuditRow::action)
-			.doesNotContain("salons.staff.created", "salons.staff.invited");
+			.contains("salons.staff.created", "salons.staff.invited");
 	}
 
+	/** A resend replaces the previous invitation at once, whether or not the new email has gone out yet. */
 	@Test
-	void failedResendKeepsThePreviousInvitationValid() throws Exception {
+	void aResendReplacesThePreviousInvitationEvenWhileTheProviderIsDown() throws Exception {
 		TestUser owner = api.signUp("Owner");
 		TestUser invitee = api.signUp("Invitee");
 		UUID salonId = api.createSalon(owner, "Resend Fails");
@@ -137,14 +142,21 @@ class SalonAuditAndMessagingIntegrationTests {
 		try {
 			api.post(owner.accessToken(), "/api/v1/salons/" + salonId + "/staff/" + staffId + "/invitations",
 					"{\"email\": \"%s\"}".formatted(invitee.email()))
-				.andExpect(status().isInternalServerError());
+				.andExpect(status().isAccepted());
+			assertThat(emails.failedTo(invitee.email())).hasSize(1);
 		}
 		finally {
 			emails.restoreDeliveryTo(invitee.email());
 		}
 
-		// The revocation of the first invitation was rolled back together with the failed resend.
 		api.post(invitee.accessToken(), "/api/v1/me/invitations/accept", "{\"token\": \"%s\"}".formatted(firstToken))
+			.andExpect(status().isBadRequest());
+		jdbc.update("""
+				UPDATE notification_delivery SET due_at = now() - interval '1 second'
+				WHERE status = 'PENDING' AND source_id IN (SELECT id FROM staff_invitation WHERE salon_id = ?)
+				""", salonId);
+		api.post(invitee.accessToken(), "/api/v1/me/invitations/accept",
+				"{\"token\": \"%s\"}".formatted(api.lastInvitationTokenSentTo(invitee.email())))
 			.andExpect(status().isOk());
 	}
 

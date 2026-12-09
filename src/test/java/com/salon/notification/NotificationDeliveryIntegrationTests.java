@@ -438,11 +438,12 @@ class NotificationDeliveryIntegrationTests {
 		String removed = token("removed");
 		register(customer, "ANDROID", shared);
 		UUID removedDevice = register(customer, "IOS", removed);
+		// Signed up first: signing up delivers what is due (its code goes through the outbox).
+		TestUser other = api.signUp("Other");
 		salon.booked(customer, ayse, at(DAY, "10:00"), cut);
 		awaitListeners();
 
 		// Another user signs in on the shared device; the other device is removed (sign-out).
-		TestUser other = api.signUp("Other");
 		register(other, "ANDROID", shared);
 		api.delete(customer.accessToken(), "/api/v1/me/devices/" + removedDevice).andExpect(status().isNoContent());
 		worker.deliverDue();
@@ -482,8 +483,9 @@ class NotificationDeliveryIntegrationTests {
 			.andExpect(status().isOk());
 	}
 
+	/** The user's notification deliveries (not account messages such as verification codes). */
 	private List<NotificationDelivery> deliveriesOf(TestUser user) {
-		return deliveries.findByUserId(user.id());
+		return deliveries.findByUserId(user.id()).stream().filter(d -> d.getNotificationId() != null).toList();
 	}
 
 	private NotificationDelivery onlyDelivery(TestUser user) {

@@ -32,7 +32,7 @@ public class TestApi {
 
 	public static final String PASSWORD = "correct-horse-battery";
 
-	private static final Pattern INVITATION_TOKEN = Pattern.compile("invitation code: (\\S+)");
+	private static final Pattern INVITATION_TOKEN = Pattern.compile("davet kodunu girin: (\\S+)");
 
 	private final MockMvc mvc;
 

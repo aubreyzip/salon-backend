@@ -19,7 +19,7 @@ Salon is a new multi-tenant SaaS with an evolving domain (identity, salons and b
 
 Planned modules: `identity`, `salons` (tenant, branches, staff/membership; package `com.salon.salons`, plural to avoid `com.salon.salon`), `catalog`, `scheduling`, `booking`, `customer`, `review`, `discovery` (read-only), `billing`, `notification`, `media`, `audit`, `messaging`, `shared` (kept small). Implemented so far: `shared`, `identity`, `audit`, `messaging`, `salons`, `catalog`, `scheduling` (dependencies `salons ← catalog ← scheduling`, ADR-0012), `booking` (Phase 4, depends on `scheduling`, ADR-0013) and `notification` (Phase 5, depends on `booking`, `salons` and `identity`; nothing depends on it, ADR-0014).
 
-`messaging` (added in Phase 1) contains only channel gateways (`EmailGateway`, `SmsGateway`, later push) and depends on no business module. `identity` uses it directly to send one-time codes synchronously. `notification` will use it for event-driven messages. Keeping the channels separate avoids an `identity` ↔ `notification` dependency cycle.
+`messaging` (added in Phase 1) contains only channel gateways (`EmailGateway`, `SmsGateway`, later push) and depends on no business module. Since Phase 5 slice 9 only `notification` calls the gateways (its `DeliveryWorker`, after commit, ADR-0011). `identity` and `salons` use only the `EmailMessage`/`SmsMessage` types, to build their messages when the worker asks for them (`identity.AccountMessages`, `salons.InvitationMessages`). Keeping the channels separate avoids an `identity` ↔ `notification` dependency cycle.
 
 ## Consequences
 

@@ -7,7 +7,9 @@ import org.springframework.scheduling.annotation.Scheduled;
 
 /**
  * Runs the {@link DeliveryWorker} every 10 seconds, {@link ReminderJobs} every minute, and
- * {@link StaffTasks} (tasks, daily summaries) and {@link EventPublicationJobs} every 5 minutes. Disabled with {@code salon.notification.jobs.enabled=false} (tests run them directly).
+ * {@link StaffTasks} (tasks, daily summaries) and {@link EventPublicationJobs} every 5 minutes, and
+ * {@link RetentionJobs} daily at 03:30 Istanbul time ({@code salon.notification.jobs.retention-cron}).
+ * Disabled with {@code salon.notification.jobs.enabled=false} (tests run them directly).
  * Safe on several instances: claims use {@code FOR UPDATE SKIP LOCKED}.
  */
 @Configuration(proxyBeanMethods = false)
@@ -23,12 +25,20 @@ class NotificationScheduler {
 
 	private final StaffTasks tasks;
 
+	private final RetentionJobs retention;
+
 	NotificationScheduler(DeliveryWorker worker, EventPublicationJobs publications, ReminderJobs reminders,
-			StaffTasks tasks) {
+			StaffTasks tasks, RetentionJobs retention) {
 		this.worker = worker;
 		this.publications = publications;
 		this.reminders = reminders;
 		this.tasks = tasks;
+		this.retention = retention;
+	}
+
+	@Scheduled(cron = "${salon.notification.jobs.retention-cron:0 30 3 * * *}", zone = "Europe/Istanbul")
+	void purgeExpiredData() {
+		retention.purge();
 	}
 
 	@Scheduled(fixedDelayString = "PT5M", initialDelayString = "PT1M")

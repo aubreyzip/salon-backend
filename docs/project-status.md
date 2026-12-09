@@ -1,6 +1,6 @@
 # Project status
 
-Last updated: 2026-11-29. Phases 0–4 are done and committed; Phase 4 is `b187eee`, and CI is green on it. Phase 5 decisions are in ADR-0014, accepted 2026-11-10 (decisions 42–65; 66 added 2026-11-15); Phase 5 is in progress: slice 1 is `d285bec`; slice 2 (in-app notifications) is `d8635f9`; decision 66 and slice 3 (in-app API) are `d9c9cf8`; slices 4 and 5 (delivery worker, push devices, preferences) are `676ce5e`; decisions 67–70 and slice 6 (customer reminders) are `a025dbf`; slice 7 (staff outcome tasks, daily summary) is `f3d4cb9`; slice 8 (`CLIENT_MANAGE`) is uncommitted.
+Last updated: 2026-12-09. Phases 0–4 are done and committed; Phase 4 is `b187eee`, and CI is green on it. Phase 5 decisions are in ADR-0014, accepted 2026-11-10 (decisions 42–65; 66 added 2026-11-15); Phase 5 is in progress: slice 1 is `d285bec`; slice 2 (in-app notifications) is `d8635f9`; decision 66 and slice 3 (in-app API) are `d9c9cf8`; slices 4 and 5 (delivery worker, push devices, preferences) are `676ce5e`; decisions 67–70 and slice 6 (customer reminders) are `a025dbf`; slice 7 (staff outcome tasks, daily summary) is `f3d4cb9`; slice 8 (`CLIENT_MANAGE`) is `0660955`; slice 9 (identity and invitation messages through the outbox), the Turkish account message texts, slice 10 (retention) and the booking livelock fix (per-staff lock, ADR-0005) are uncommitted. With slice 10, the Phase 5 scope is implemented; real providers wait for due diligence (decision 43).
 
 Roadmap: `docs/architecture/initial-architecture-report.md` §14. Binding decisions: `docs/adr/` (index in `docs/adr/README.md`).
 
@@ -13,7 +13,7 @@ Roadmap: `docs/architecture/initial-architecture-report.md` §14. Binding decisi
 | 2. Salons and access (salons, branches, staff and roles, invitations, reactivation, review lifecycle, tenant isolation, branch scopes) | Done | `adc074b` |
 | 3. Catalog and scheduling (services, sections, offerings, staff skills, opening hours, special days, closures, working hours, time off, availability engine, appointment-conflict boundary) | Done (506 tests), ADR-0012 | `47e8537`, `ee1db7c`, `a088dca` |
 | 4. Booking (appointments, idempotency, lifecycle and expiry, salon clients, salon bookings, conflict override, events) | Done (680 tests, randomized-order run green), ADR-0013 | `b187eee` |
-| **5. Notifications (outbox, real providers)** | **In progress: slices 1 (booking follow-ups, event snapshots), 2 (in-app notifications), 3 (in-app API), 4 and 5 (delivery worker, devices, preferences), 6 (customer reminders), 7 (outcome tasks, daily summary) and 8 (`CLIENT_MANAGE`) done** | `d285bec` (slice 1), `d8635f9` (slice 2), `d9c9cf8` (slice 3), `676ce5e` (slices 4, 5), `a025dbf` (slice 6), `f3d4cb9` (slice 7) |
+| **5. Notifications (outbox, real providers)** | **Scope implemented, awaiting review: slices 1 (booking follow-ups, event snapshots), 2 (in-app notifications), 3 (in-app API), 4 and 5 (delivery worker, devices, preferences), 6 (customer reminders), 7 (outcome tasks, daily summary), 8 (`CLIENT_MANAGE`), 9 (account messages through the outbox) and 10 (retention) done; real providers after due diligence (decision 43)** | `d285bec` (slice 1), `d8635f9` (slice 2), `d9c9cf8` (slice 3), `676ce5e` (slices 4, 5), `a025dbf` (slice 6), `f3d4cb9` (slice 7), `0660955` (slice 8) |
 | 6. Discovery, favorites, reviews, media | Planned | — |
 | 7. Billing (iyzico, e-invoice) | Planned | — |
 | 8. Production hardening | Planned | — |
@@ -73,6 +73,7 @@ Deferred from Phase 0:
 - **Defects found and fixed:**
   - Phase 3: local `time` values were stored shifted by the JVM offset (`hibernate.jdbc.time_zone`, ADR-0006). Proven by `LocalTimeStorageIntegrationTests`, then fixed.
   - Phase 4 (found by the acceptance test): exclusion-constraint deadlocks between concurrent bookings returned 500. They are now retried (ADR-0005).
+  - 2026-12-09 (found by the acceptance test timing out): the immediate retries could livelock, one deadlock per second until every retry was spent (about 31 s for 8 bookings of one slot). Bookings and reschedules now take a per-staff lock right before writing (`StaffLocks`, ADR-0005, ADR-0013).
 
 ## Phase 5 scope (ADR-0014, accepted; ADR-0011)
 
@@ -118,7 +119,21 @@ Done in slice 8 (decisions 54, 63): `PUT /api/v1/salons/{salonId}/clients/{clien
 - Account-linked records are `409 CLIENT_LINKED_TO_ACCOUNT`.
 - Edits are audited with the changed field names only.
 
-Next: identity and invitation messages through the outbox (slice 9), retention (65, slice 10).
+Done in slice 9 (ADR-0011, "Implementation (slice 9)"): identity and invitation messages go through the outbox. Nothing is sent inside a business transaction any more.
+- **Events:** `identity` publishes `AccountMessageRequested` (email verification, password reset and phone codes, the duplicate registration notice); `salons` publishes `StaffInvitationIssued`. Ids only.
+- **Deliveries:** `AccountMessageDeliveries` turns each event into one `notification_delivery` row without a notification (`message_kind`, `source_id`; email is a new channel). The `DeliveryWorker` sends it with the same claims, leases and backoff as notifications.
+- **Secrets minted at send time:** in the claim transaction, `identity.AccountMessages` / `salons.InvitationMessages` mint a new code or token and store only its hash, then the worker sends. A retry mints a new secret, so a failed attempt's secret never works.
+- **Skipped:** messages that no longer apply are `SKIPPED` (`NO_LONGER_VALID`). That covers a code replaced by a newer request, used or expired, and an invitation cancelled, accepted or expired. So a code requested twice before delivery is sent once.
+- **Unchanged:** status codes, texts and code lifetimes. Provider outages no longer fail requests (previously `500`, with the request rolled back).
+
+Account message texts are Turkish since 2026-12-08 (`identity/messages_tr.properties`, `salons/messages_tr.properties`). The wording should still be reviewed (product, and counsel for the code messages).
+
+Done in slice 10 (decision 65): `RetentionJobs` runs daily at 03:30 Istanbul time.
+- **Deleted:** the delivery log after 90 days (account messages included), in-app notifications after 12 months, and completed event publications after 7 days. Incomplete or failed publications are kept.
+- **How:** batches of 1,000, each in its own transaction.
+- **Reminders and staff tasks** keep their rows; their link to a deleted notification is cleared.
+
+Next: Phase 5 review. Phase 6 (discovery, favorites, reviews, media) only after your go-ahead.
 
 ## Work log
 
@@ -143,7 +158,10 @@ Next: identity and invitation messages through the outbox (slice 9), retention (
 | 2026-11-29 | Phase 5 slices 4 and 5: delivery rows and worker (claims, leases, backoff, ordering, skips, invalid tokens), `PushGateway`, `/me/devices`, `/me/notification-preferences`, SMS cases and quiet hours, scheduled resubmission and staleness. Defect fixed: the logging placeholders wrote full phone numbers and email addresses to the log (KVKK; proven by a failing test first). 29 new tests (735 total), randomized-order run green | `676ce5e` |
 | 2026-11-29 | Decisions 67–70 (accepted recommendations: no SMS for immediate confirmations, SMS fallback for salon bookings, lapsed deliveries skipped, device limit). Phase 5 slice 6: customer reminders (reconciliation from the current appointment, send-time checks, preferences, quiet hours); `booking.AppointmentStates`. 21:00 counted as quiet until now, against decision 60's example (rule tests changed first). 22 new tests (757 total), randomized-order run green | `a025dbf` |
 | 2026-11-29 | Phase 5 slice 7: staff outcome tasks (2 h after the end, closed by the outcome, per-appointment lock), the desk's daily summary (09:00 branch time, count of open tasks, `notification.item_count`), `AppointmentStates.findAwaitingOutcome`. Found while building: the lapse rule (decision 69) would have skipped every task push, since tasks are about ended appointments; kinds now opt out. 6 new tests (763 total), randomized-order run green | `f3d4cb9` |
-| 2026-11-29 | Phase 5 slice 8: `CLIENT_MANAGE` (owners, managers, receptionists) and `PUT /salons/{id}/clients/{clientId}` for walk-in records; branch rule as for reads, linked records `409`, audit without personal data; one new tenant isolation case (345 tests in that class). Tests written first (6 failed with `405`); `StaffRoleTest` updated for the new permission. 12 new tests (6 endpoint tests, 6 tenant isolation cases; 775 total), randomized-order run green | uncommitted |
+| 2026-11-29 | Phase 5 slice 8: `CLIENT_MANAGE` (owners, managers, receptionists) and `PUT /salons/{id}/clients/{clientId}` for walk-in records; branch rule as for reads, linked records `409`, audit without personal data; one new tenant isolation case (345 tests in that class). Tests written first (6 failed with `405`); `StaffRoleTest` updated for the new permission. 12 new tests (6 endpoint tests, 6 tenant isolation cases; 775 total), randomized-order run green | `0660955` |
+| 2026-12-07 | Phase 5 slice 9: identity and invitation messages through the outbox (ADR-0011). `AccountMessageRequested` and `StaffInvitationIssued` events, account-message deliveries (`message_kind`, `source_id`, email channel), codes and tokens minted by the worker at send time, messages that no longer apply skipped. Tests written first (all 7 outbox tests failed against the synchronous path). Two tests replaced because their premise is gone: a provider outage no longer returns `500` and rolls back staff creation or a resend. Test helpers: the recording gateways flush the outbox before reads (`TestOutbox`); one delivery test signs a user up earlier, since signing up now delivers due messages. 10 new tests (7 outbox, 3 challenge unit tests; 785 total), randomized-order run green | uncommitted |
+| 2026-12-08 | Account message texts in Turkish (decided): resource bundles in `identity` and `salons`; text assertions added first (5 failed against the English texts). Phase 5 slice 10: retention (decision 65), `RetentionJobs` daily; reminders and staff tasks keep their rows when their notification is purged (`ON DELETE SET NULL`, `reminder_sent_ck` dropped). Tests written first (3 failed against an empty job). 3 new tests (788 total). Randomized-order run green. The `clean verify` run had one error: the ADR-0005 race test timed out after a chain of 34 deadlocks (fixed 2026-12-09) | uncommitted |
+| 2026-12-09 | Booking livelock fixed (ADR-0005, ADR-0013): the race test's timeout was a livelock of immediate deadlock retries (reproduced: 3 of 12 stressed races of 8 bookings took 31 s). A random pause before the retry did not fix it (1 of 6 still 31 s). Bookings and reschedules now take a per-staff advisory lock right before writing (`StaffLocks`); stressed 12 of 12 under 0.4 s, no deadlocks. 4 new tests written first (all 4 failed without the lock calls). 792 tests; `clean verify` and the randomized-order run green, no deadlocks in either | uncommitted |
 
 ## Open product decisions
 
@@ -161,6 +179,9 @@ Next: identity and invitation messages through the outbox (slice 9), retention (
 | Reminders for unrecorded outcomes (`awaitingOutcome`) | Staff task 2 h after the end plus the desk's daily summary at 09:00 (slice 7) | Decided: ADR-0014 decisions 52, 61, 62 |
 | Task notification after the outcome is recorded | Stays as it was (unread if unread); only the task closes | Recommended: mark it read when the task closes, so the badge clears; needs a decision |
 | Tasks for old unmarked appointments | Only appointments that ended within the last 50 hours get a task (older ones, e.g. from before this slice, stay visible through `awaitingOutcome`) | Keep |
+| Account message language | Turkish, from resource bundles (2026-12-08) | Decided: Turkish. Wording to be reviewed by product, and by counsel for the code messages |
+| Code delivery latency | Up to the worker interval (10 s, a fixed delay) after the request; longer behind a backlog, since the worker sends in due order, one provider call at a time | Keep 10 s while only placeholders exist. Recommended before a real provider goes live: wake the worker when a delivery is created (keeping the scheduled run as a safety net) and send account messages first in each batch; needs a decision |
+| Retention of other personal data | Decision 65 covers notifications, the delivery log and event publications only. Reminders and staff tasks are kept (their notification link is cleared); verification challenges, invitations, refresh tokens, appointment history, salon clients and the audit log are kept indefinitely | Recommended: a KVKK retention schedule for all personal data before launch (Phase 8), e.g. reminders and staff tasks 12 months like notifications, expired challenges and invitations 90 days; needs a decision |
 | Branch-scoped managers | Managers are salon-wide | Keep, unless explicitly changed (ADR-0010) |
 | Staff self-service profile | Staff cannot edit their own profile | Add a `/me` profile endpoint when clients need it |
 | Editing a salon while `PENDING_REVIEW` | Allowed | Decide before launch (admin may review a moving target) |
@@ -171,7 +192,10 @@ Next: identity and invitation messages through the outbox (slice 9), retention (
 
 ## Known limitations
 
-- **Messaging:** identity and invitation emails and SMS are still sent synchronously inside transactions, through logging placeholders only; they move to the outbox later in Phase 5 (ADR-0011). Appointment notifications already use the outbox. No real provider exists for any channel yet (ADR-0014 decision 43), and `DELIVERED` is never set (no provider receipts).
+- **Messaging:** every message goes through the outbox (ADR-0011, ADR-0014). No real provider exists for any channel yet (ADR-0014 decision 43), and `DELIVERED` is never set (no provider receipts).
+- **Code delivery latency:** codes and invitations go out on the delivery worker's next run, every 10 seconds (`salon.notification.jobs.delivery-interval`), so a user may wait up to about 10 seconds for a code (locally: for it to appear in the log), longer behind a backlog of other deliveries.
+- **Retention** covers notifications, the delivery log and completed event publications only (decision 65). Other personal data is kept until a retention schedule is decided.
+- **A lost send result** (the provider accepted the message, then the instance crashed before recording it) leads to a second message with a new code once the lease expires (5 minutes); only the newer code works.
 - **Web refresh cookie:** the web cookie variant of the refresh endpoint is not built; refresh tokens are sent in the body (ADR-0003).
 - **Districts:** stored as free text; only the 81 provinces are reference data.
 - **Concurrency tests:** they use MockMvc in one JVM, not real HTTP. The salon row lock (now also taken `FOR SHARE` by every booking) and the booking path have not been load-tested (Phase 8).

@@ -99,7 +99,11 @@ class IdentityApiIntegrationTests {
 
 			login(email, PASSWORD).andExpect(status().isOk());
 			login(email, "another-password-123").andExpect(status().isUnauthorized());
-			assertThat(emails.sentTo(email).getLast().subject()).isEqualTo("Your Salon account");
+			assertThat(emails.sentTo(email).getLast()).satisfies(message -> {
+				assertThat(message.subject()).isEqualTo("Salon hesabınız");
+				assertThat(message.body()).isEqualTo("Biri bu e-posta adresiyle kayıt olmaya çalıştı, ancak bu adrese "
+						+ "ait bir hesap zaten var. Bu siz idiyseniz giriş yapın veya şifrenizi sıfırlayın.");
+			});
 		}
 
 		@Test
@@ -238,6 +242,11 @@ class IdentityApiIntegrationTests {
 			mvc.perform(post("/api/v1/auth/password/forgot").contentType(MediaType.APPLICATION_JSON)
 				.content(json("email", email))).andExpect(status().isAccepted());
 			String code = emails.lastCodeSentTo(email);
+			assertThat(emails.sentTo(email).getLast()).satisfies(message -> {
+				assertThat(message.subject()).isEqualTo("Salon şifrenizi sıfırlayın");
+				assertThat(message.body()).isEqualTo("Şifre sıfırlama kodunuz: " + code
+						+ ". Kod 15 dakika geçerlidir. Bu isteği siz yapmadıysanız bu e-postayı dikkate almayın.");
+			});
 			mvc.perform(post("/api/v1/auth/password/reset").contentType(MediaType.APPLICATION_JSON).content("""
 					{"email": "%s", "code": "%s", "newPassword": "a-brand-new-password"}
 					""".formatted(email, code))).andExpect(status().isNoContent());
@@ -313,6 +322,8 @@ class IdentityApiIntegrationTests {
 
 			for (int i = 0; i < 5; i++) {
 				requestPhoneCode(token, phone).andExpect(status().isAccepted());
+				// Delivered before the next request: a code superseded before delivery is not sent.
+				assertThat(sms.sentTo(phone)).hasSize(i + 1);
 			}
 
 			requestPhoneCode(token, phone).andExpect(status().isTooManyRequests())

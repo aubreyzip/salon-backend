@@ -19,6 +19,11 @@ import jakarta.persistence.Table;
  * device, or an SMS. Holds the user and a masked destination only; the token or phone number is
  * resolved when it is sent.
  * <p>
+ * Or an account message ({@link MessageKind}, ADR-0011): a code or an invitation, by email or SMS,
+ * without a notification. It names its source (the verification challenge, the user, or the
+ * invitation); the message, its destination and its code or token are produced when it is sent. An
+ * invitation may go to an address without an account, so it has no user.
+ * <p>
  * Lifecycle: {@code PENDING} → {@code SENDING} (claimed under a lease) → {@code SUBMITTED}, or back
  * to {@code PENDING} with backoff after a failure, {@code FAILED} after the last attempt or a
  * rejected destination, {@code SKIPPED} when it no longer applies. Times are kept at the database's
@@ -35,6 +40,11 @@ public class NotificationDelivery extends BaseEntity {
 	public static final int MAX_ATTEMPTS = BACKOFF.size() + 1;
 
 	private UUID notificationId;
+
+	@Enumerated(EnumType.STRING)
+	private MessageKind messageKind;
+
+	private UUID sourceId;
 
 	private UUID userId;
 
@@ -98,6 +108,25 @@ public class NotificationDelivery extends BaseEntity {
 	/** @param dueAt now, or later during quiet hours (decisions 50, 59) */
 	public static NotificationDelivery sms(Notification notification, Instant orderedAt, Instant dueAt, Instant now) {
 		return new NotificationDelivery(notification, DeliveryChannel.SMS, null, orderedAt, dueAt, now);
+	}
+
+	private NotificationDelivery(MessageKind kind, UUID sourceId, UUID userId, Instant now) {
+		this.messageKind = kind;
+		this.sourceId = sourceId;
+		this.userId = userId;
+		this.channel = kind.channel();
+		this.orderedAt = micros(now);
+		this.status = DeliveryStatus.PENDING;
+		this.dueAt = micros(now);
+		this.createdAt = micros(now);
+	}
+
+	/**
+	 * An account message, due now.
+	 * @param userId {@code null} for an invitation
+	 */
+	public static NotificationDelivery accountMessage(MessageKind kind, UUID sourceId, UUID userId, Instant now) {
+		return new NotificationDelivery(Objects.requireNonNull(kind), Objects.requireNonNull(sourceId), userId, now);
 	}
 
 	/** Whether every attempt is used up, e.g. when the last attempt's lease expired. */
@@ -204,6 +233,15 @@ public class NotificationDelivery extends BaseEntity {
 
 	public int getAttempts() {
 		return attempts;
+	}
+
+	/** {@code null} for a notification's delivery. */
+	public MessageKind getMessageKind() {
+		return messageKind;
+	}
+
+	public UUID getSourceId() {
+		return sourceId;
 	}
 
 	public Instant getDueAt() {

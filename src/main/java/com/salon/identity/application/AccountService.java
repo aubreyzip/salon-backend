@@ -6,15 +6,15 @@ import java.time.Instant;
 
 import com.salon.audit.AuditLog;
 import com.salon.audit.AuditRecord;
+import com.salon.identity.AccountMessageRequested;
 import com.salon.identity.domain.ChallengeChannel;
 import com.salon.identity.domain.ChallengePurpose;
 import com.salon.identity.domain.RevokeReason;
 import com.salon.identity.domain.UserAccount;
 import com.salon.identity.domain.UserAccountRepository;
-import com.salon.messaging.EmailGateway;
-import com.salon.messaging.EmailMessage;
 import com.salon.shared.ApiException;
 import com.salon.shared.EmailAddresses;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,19 +41,19 @@ public class AccountService {
 
 	private final PasswordEncoder passwordEncoder;
 
-	private final EmailGateway emailGateway;
+	private final ApplicationEventPublisher events;
 
 	private final AuditLog auditLog;
 
 	private final Clock clock;
 
 	AccountService(UserAccountRepository users, VerificationService verification, TokenService tokens,
-			PasswordEncoder passwordEncoder, EmailGateway emailGateway, AuditLog auditLog, Clock clock) {
+			PasswordEncoder passwordEncoder, ApplicationEventPublisher events, AuditLog auditLog, Clock clock) {
 		this.users = users;
 		this.verification = verification;
 		this.tokens = tokens;
 		this.passwordEncoder = passwordEncoder;
-		this.emailGateway = emailGateway;
+		this.events = events;
 		this.auditLog = auditLog;
 		this.clock = clock;
 	}
@@ -71,9 +71,8 @@ public class AccountService {
 			issueQuietly(user, ChallengePurpose.EMAIL_VERIFICATION);
 		}
 		else if (existing.isEmailVerified()) {
-			emailGateway.send(new EmailMessage(normalizedEmail, "Your Salon account",
-					"Someone tried to register with this email address, but it already has an account. "
-							+ "If this was you, sign in or reset your password."));
+			events.publishEvent(new AccountMessageRequested(AccountMessageRequested.Kind.DUPLICATE_REGISTRATION,
+					existing.getId(), existing.getId()));
 			auditLog.record(AuditRecord.of(null, "identity.registration.duplicate", ENTITY_USER, existing.getId()));
 		}
 		else {

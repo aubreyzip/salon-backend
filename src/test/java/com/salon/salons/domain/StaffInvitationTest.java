@@ -15,7 +15,7 @@ class StaffInvitationTest {
 	private static final Instant EXPIRES = CREATED.plus(Duration.ofDays(7));
 
 	private final StaffInvitation invitation = new StaffInvitation(UUID.randomUUID(), UUID.randomUUID(),
-			"invitee@example.com", "hash", UUID.randomUUID(), CREATED, EXPIRES);
+			"invitee@example.com", UUID.randomUUID(), CREATED, EXPIRES);
 
 	@Test
 	void isOpenUntilJustBeforeExpiry() {

@@ -10,6 +10,10 @@ import jakarta.persistence.Table;
 /**
  * An invitation for a person to link their account to a staff member. Only a hash of the token
  * is stored; the token is sent to the invited email address.
+ * <p>
+ * The token is minted when the email is sent ({@link #mintToken}, ADR-0011), not when the
+ * invitation is issued: until then the invitation cannot be accepted. A failed send is retried
+ * with a new token, which replaces the earlier one.
  */
 @Entity
 @Table(name = "staff_invitation")
@@ -38,12 +42,11 @@ public class StaffInvitation extends BaseEntity {
 	protected StaffInvitation() {
 	}
 
-	public StaffInvitation(UUID salonId, UUID staffId, String normalizedEmail, String tokenHash, UUID invitedByUserId,
-			Instant now, Instant expiresAt) {
+	public StaffInvitation(UUID salonId, UUID staffId, String normalizedEmail, UUID invitedByUserId, Instant now,
+			Instant expiresAt) {
 		this.salonId = salonId;
 		this.staffId = staffId;
 		this.email = normalizedEmail;
-		this.tokenHash = tokenHash;
 		this.invitedByUserId = invitedByUserId;
 		this.createdAt = now;
 		this.expiresAt = expiresAt;
@@ -51,6 +54,11 @@ public class StaffInvitation extends BaseEntity {
 
 	public boolean isOpen(Instant now) {
 		return acceptedAt == null && revokedAt == null && expiresAt.isAfter(now);
+	}
+
+	/** Stores the hash of a newly minted token, replacing any earlier one (a retried send). */
+	public void mintToken(String tokenHash) {
+		this.tokenHash = tokenHash;
 	}
 
 	public void accept(UUID userId, Instant now) {
@@ -74,6 +82,10 @@ public class StaffInvitation extends BaseEntity {
 
 	public String getEmail() {
 		return email;
+	}
+
+	public Instant getExpiresAt() {
+		return expiresAt;
 	}
 
 }

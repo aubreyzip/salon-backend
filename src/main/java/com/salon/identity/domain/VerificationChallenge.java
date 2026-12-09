@@ -12,6 +12,10 @@ import jakarta.persistence.Table;
 
 /**
  * A one-time code sent to an email address or phone number. Only a hash of the code is stored.
+ * <p>
+ * The code is minted when the message is sent ({@link #mintCode}, ADR-0011), not when it is
+ * requested: until then the challenge has no code and cannot be used. A failed send is retried
+ * with a new code, which replaces the earlier one.
  */
 @Entity
 @Table(name = "verification_challenge")
@@ -41,18 +45,28 @@ public class VerificationChallenge extends BaseEntity {
 	}
 
 	public VerificationChallenge(UUID userId, ChallengePurpose purpose, ChallengeChannel channel, String target,
-			String code, Instant now, Instant expiresAt) {
+			Instant now, Instant expiresAt) {
 		this.userId = userId;
 		this.purpose = purpose;
 		this.channel = channel;
 		this.target = target;
-		this.codeHash = SecureTokens.hashOtp(getId(), code);
 		this.createdAt = now;
 		this.expiresAt = expiresAt;
 	}
 
-	public boolean isUsable(Instant now, int maxAttempts) {
+	/** Whether a code may still be sent: not consumed or replaced, not expired, attempts left. */
+	public boolean isDeliverable(Instant now, int maxAttempts) {
 		return consumedAt == null && expiresAt.isAfter(now) && attempts < maxAttempts;
+	}
+
+	/** Whether a code can be checked: deliverable, and a code has been sent. */
+	public boolean isUsable(Instant now, int maxAttempts) {
+		return codeHash != null && isDeliverable(now, maxAttempts);
+	}
+
+	/** Stores the hash of a newly minted code, replacing any earlier one (a retried send). */
+	public void mintCode(String code) {
+		this.codeHash = SecureTokens.hashOtp(getId(), code);
 	}
 
 	/**
@@ -60,7 +74,8 @@ public class VerificationChallenge extends BaseEntity {
 	 */
 	public boolean attempt(String code, Instant now) {
 		attempts++;
-		boolean matches = SecureTokens.constantTimeEquals(codeHash, SecureTokens.hashOtp(getId(), code));
+		boolean matches = codeHash != null
+				&& SecureTokens.constantTimeEquals(codeHash, SecureTokens.hashOtp(getId(), code));
 		if (matches) {
 			consumedAt = now;
 		}
@@ -71,6 +86,18 @@ public class VerificationChallenge extends BaseEntity {
 		if (consumedAt == null) {
 			consumedAt = now;
 		}
+	}
+
+	public ChallengePurpose getPurpose() {
+		return purpose;
+	}
+
+	public ChallengeChannel getChannel() {
+		return channel;
+	}
+
+	public Instant getExpiresAt() {
+		return expiresAt;
 	}
 
 	public UUID getUserId() {

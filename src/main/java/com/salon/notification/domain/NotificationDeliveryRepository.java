@@ -17,6 +17,8 @@ public interface NotificationDeliveryRepository extends JpaRepository<Notificati
 	@Query("SELECT d FROM NotificationDelivery d WHERE d.id = :id")
 	Optional<NotificationDelivery> findByIdForUpdate(UUID id);
 
+	boolean existsByMessageKindAndSourceId(MessageKind kind, UUID sourceId);
+
 	List<NotificationDelivery> findByNotificationId(UUID notificationId);
 
 	List<NotificationDelivery> findByUserId(UUID userId);

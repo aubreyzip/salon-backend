@@ -51,6 +51,8 @@ public class CustomerAppointmentService {
 
 	private final CustomerLocks customerLocks;
 
+	private final StaffLocks staffLocks;
+
 	private final AppointmentRepository appointments;
 
 	private final SalonClientRepository clients;
@@ -67,13 +69,14 @@ public class CustomerAppointmentService {
 
 	private final Clock clock;
 
-	CustomerAppointmentService(BookingExecutor executor, BookingRules rules, CustomerLocks customerLocks,
+	CustomerAppointmentService(BookingExecutor executor, BookingRules rules, CustomerLocks customerLocks, StaffLocks staffLocks,
 			AppointmentRepository appointments, SalonClientRepository clients, AppointmentRecorder recorder,
 			AppointmentViews views, UserDirectory users, SalonDirectory directory, EntityManager entityManager,
 			Clock clock) {
 		this.executor = executor;
 		this.rules = rules;
 		this.customerLocks = customerLocks;
+		this.staffLocks = staffLocks;
 		this.appointments = appointments;
 		this.clients = clients;
 		this.recorder = recorder;
@@ -161,6 +164,7 @@ public class CustomerAppointmentService {
 				AppointmentSource.ONLINE, command.start(), items, requirements.bufferMinutes(),
 				branch.autoConfirm() ? null : rules.confirmationDeadline(branch, command.start()),
 				command.customerNote(), null, userId, now);
+		staffLocks.lock(appointment.getStaffId());
 		appointments.saveAndFlush(appointment);
 		recorder.record(appointment, HistoryAction.BOOKED, null, userId, null);
 		return appointment.getId();
@@ -187,6 +191,7 @@ public class CustomerAppointmentService {
 		Instant deadline = branch.autoConfirm() ? null : rules.confirmationDeadline(branch, command.start());
 		appointment.reschedule(staff.staffId(), command.start(), items, requirements.bufferMinutes(), deadline,
 				clock.instant());
+		staffLocks.lock(appointment.getStaffId());
 		appointments.saveAndFlush(appointment);
 		recorder.record(appointment, HistoryAction.RESCHEDULED, from, userId, null);
 		return appointment.getId();

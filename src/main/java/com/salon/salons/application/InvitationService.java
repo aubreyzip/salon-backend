@@ -9,8 +9,7 @@ import com.salon.audit.AuditLog;
 import com.salon.audit.AuditRecord;
 import com.salon.identity.UserDirectory;
 import com.salon.identity.UserSummary;
-import com.salon.messaging.EmailGateway;
-import com.salon.messaging.EmailMessage;
+import com.salon.salons.StaffInvitationIssued;
 import com.salon.salons.domain.Salon;
 import com.salon.salons.domain.SalonErrors;
 import com.salon.salons.domain.SalonRepository;
@@ -20,6 +19,7 @@ import com.salon.salons.domain.StaffMember;
 import com.salon.salons.domain.StaffMemberRepository;
 import com.salon.shared.EmailAddresses;
 import com.salon.shared.SecureTokens;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,36 +41,35 @@ public class InvitationService {
 
 	private final UserDirectory userDirectory;
 
-	private final EmailGateway emailGateway;
+	private final ApplicationEventPublisher events;
 
 	private final AuditLog auditLog;
 
 	private final Clock clock;
 
 	InvitationService(StaffInvitationRepository invitations, StaffMemberRepository staff, SalonRepository salons,
-			UserDirectory userDirectory, EmailGateway emailGateway, AuditLog auditLog, Clock clock) {
+			UserDirectory userDirectory, ApplicationEventPublisher events, AuditLog auditLog, Clock clock) {
 		this.invitations = invitations;
 		this.staff = staff;
 		this.salons = salons;
 		this.userDirectory = userDirectory;
-		this.emailGateway = emailGateway;
+		this.events = events;
 		this.auditLog = auditLog;
 		this.clock = clock;
 	}
 
-	/** Replaces any open invitation for the staff member and emails a new token. */
+	/**
+	 * Replaces any open invitation for the staff member and requests the email for a new one. The
+	 * token is minted when the email is sent ({@code salons.InvitationMessages}, ADR-0011), so the
+	 * replaced invitation stops working now and a rolled-back request sends nothing.
+	 */
 	void invite(Salon salon, StaffMember member, String email, UUID invitedByUserId, Instant now) {
 		invitations.findBySalonIdAndStaffIdAndAcceptedAtIsNullAndRevokedAtIsNull(salon.getId(), member.getId())
 			.forEach(previous -> previous.revoke(now));
 
-		String normalizedEmail = EmailAddresses.normalize(email);
-		String token = SecureTokens.newUrlSafeToken();
-		invitations.save(new StaffInvitation(salon.getId(), member.getId(), normalizedEmail,
-				SecureTokens.sha256(token), invitedByUserId, now, now.plus(INVITATION_TTL)));
-		emailGateway.send(new EmailMessage(normalizedEmail, "You are invited to join " + salon.getName(),
-				"You have been invited to join " + salon.getName() + " on Salon as " + member.getDisplayName()
-						+ ". Sign in to the Salon app with this email address and enter this invitation code: "
-						+ token + "\nThe invitation expires in " + INVITATION_TTL.toDays() + " days."));
+		StaffInvitation invitation = invitations.save(new StaffInvitation(salon.getId(), member.getId(),
+				EmailAddresses.normalize(email), invitedByUserId, now, now.plus(INVITATION_TTL)));
+		events.publishEvent(new StaffInvitationIssued(invitation.getId(), salon.getId()));
 		auditLog.record(new AuditRecord(invitedByUserId, salon.getId(), "salons.staff.invited", "staff_member",
 				member.getId().toString(), null));
 	}

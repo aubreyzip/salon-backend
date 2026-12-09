@@ -1,6 +1,6 @@
 # ADR-0014: Notifications (Phase 5 decision register)
 
-- Status: **Accepted** (2026-11-10). Decisions 42–56 come from the 2026-11-08 review. The review answers were accepted as proposed on 2026-11-10 and are decisions 57–65. Decision 66 was added on 2026-11-15, decisions 67–70 on 2026-11-29. To be implemented in Phase 5. Implemented so far: decisions 55, 56 and 64 (slice 1); decision 44 and the in-app part of 45 (slice 2: every appointment change creates persistent in-app notifications for the matrix recipients; push, SMS and delivery rows follow with the delivery worker). Decision 66 (staff hear about confirmed requests) amends 44 and is implemented. Slice 3: the in-app API (`GET /me/notifications`, `GET /me/notifications/unread-count`, `POST /me/notifications/{id}/read`). Slices 4 and 5 (2026-11-29): `notification_delivery` and the delivery worker (stage 2), `PushGateway` with a logging placeholder, push devices (`PUT`/`DELETE /me/devices`), reminder preferences (`GET`/`PUT /me/notification-preferences`, stored for the reminders), SMS cases and quiet hours (decisions 57, 59), scheduled resubmission of failed publications; see "Implementation notes" below. Decisions 67–70 are implemented. Slice 6: customer reminders (decisions 46, 60) with the reminder preferences (49, 58). Slice 7: staff outcome tasks and the desk's daily summary (decisions 52, 61, 62). Slice 8: `CLIENT_MANAGE` (decisions 54, 63).
+- Status: **Accepted** (2026-11-10). Decisions 42–56 come from the 2026-11-08 review. The review answers were accepted as proposed on 2026-11-10 and are decisions 57–65. Decision 66 was added on 2026-11-15, decisions 67–70 on 2026-11-29. To be implemented in Phase 5. Implemented so far: decisions 55, 56 and 64 (slice 1); decision 44 and the in-app part of 45 (slice 2: every appointment change creates persistent in-app notifications for the matrix recipients; push, SMS and delivery rows follow with the delivery worker). Decision 66 (staff hear about confirmed requests) amends 44 and is implemented. Slice 3: the in-app API (`GET /me/notifications`, `GET /me/notifications/unread-count`, `POST /me/notifications/{id}/read`). Slices 4 and 5 (2026-11-29): `notification_delivery` and the delivery worker (stage 2), `PushGateway` with a logging placeholder, push devices (`PUT`/`DELETE /me/devices`), reminder preferences (`GET`/`PUT /me/notification-preferences`, stored for the reminders), SMS cases and quiet hours (decisions 57, 59), scheduled resubmission of failed publications; see "Implementation notes" below. Decisions 67–70 are implemented. Slice 6: customer reminders (decisions 46, 60) with the reminder preferences (49, 58). Slice 7: staff outcome tasks and the desk's daily summary (decisions 52, 61, 62). Slice 8: `CLIENT_MANAGE` (decisions 54, 63). Slice 9: identity and invitation messages through the outbox (ADR-0011), see "Implementation notes"; their texts are Turkish since 2026-12-08. Slice 10: retention (decision 65).
 - Date: 2026-11-08
 
 ## Context
@@ -117,7 +117,7 @@ Further rules:
 - **Deliveries:** exponential backoff: 1 min, 5 min, 30 min, 2 h, 6 h; then `FAILED`, logged and counted.
 - **Lapsed messages:** a delivery whose message no longer makes sense (for example a reminder for an appointment that has started) becomes `SKIPPED`.
 - **Listener failures:** incomplete publications are resubmitted on restart and on a schedule through Modulith (`IncompleteEventPublications`, `spring.modulith.events.republish-outstanding-events-on-restart`, `spring.modulith.events.staleness.*`). These names exist in Modulith 2.1.1; their exact behavior is to be verified when implementing.
-- **Completed publications:** purged after a retention period.
+- **Completed publications:** purged after a retention period (decision 65: 7 days; slice 10).
 
 **Delivery tracking.**
 - **Statuses:** `PENDING`, `SENDING`, `SUBMITTED`, `DELIVERED` (only from a provider receipt, e.g. an SMS delivery report), `FAILED`, `SKIPPED`.
@@ -220,6 +220,17 @@ How the design above was built, including readings of the decisions that the tex
   - The salon must be modifiable.
   - The audit entry (`booking.client.updated`) names the changed fields only, and nothing is recorded when nothing changed.
 - **Listener failures.** `EventPublicationJobs` resubmits `FAILED` publications every 5 minutes, once they are at least 1 minute old and have fewer than 20 attempts (after that they stay `FAILED` and are logged). The staleness monitor marks publications stuck for 10 minutes in `PUBLISHED`, `PROCESSING` or `RESUBMITTED` as `FAILED`. Verified: a `FAILED` publication is handled again, and one at the cap is left alone.
+- **Account messages (slice 9, ADR-0011).** Verification, password reset and phone codes, the duplicate registration notice and staff invitations are `notification_delivery` rows without a notification (`message_kind`, `source_id`), created by `AccountMessageDeliveries` after commit and sent by the same `DeliveryWorker`, by email (a new channel, used for account messages only) or SMS.
+  - The owning module builds the message in the worker's claim transaction and mints the code or token there (`identity.AccountMessages`, `salons.InvitationMessages`). Messages that no longer apply are `SKIPPED` (`NO_LONGER_VALID`).
+  - Not applied to account messages: quiet hours (codes are requested by the user, who is waiting), the lapse rule, ordering, and the account checks of notifications (identity decides).
+  - Details in ADR-0011, "Implementation (slice 9)".
+- **Retention (decision 65; slice 10).** `RetentionJobs.purge()` runs daily at 03:30 Istanbul time (`salon.notification.jobs.retention-cron`).
+  - It deletes, by creation time, the delivery log after 90 days: every `notification_delivery` row, account messages included, whatever its status.
+  - Then in-app notifications after 12 months (calendar months, UTC), each only once none of its deliveries is left.
+  - Then completed event publications after 7 days (Modulith `CompletedEventPublications`). Incomplete and failed publications are kept: they still need delivery or an operator.
+  - Batches of 1,000 rows, each in its own transaction.
+  - Reminders and staff tasks are not covered by decision 65. They keep their rows, and their link to a deleted notification is set to `NULL` (`ON DELETE SET NULL`). A sent reminder therefore no longer always has a notification (`reminder_sent_ck` was dropped).
+  - How long reminders, staff tasks and other personal data are kept is an open decision (`docs/project-status.md`).
 - **Placeholders** log masked destinations only. Before slice 4 they logged full phone numbers and email addresses; that is fixed, proven by a failing test first.
 
 ## Amendment (decisions 67–70, accepted 2026-11-29)

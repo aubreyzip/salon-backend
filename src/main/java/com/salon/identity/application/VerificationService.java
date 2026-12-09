@@ -6,17 +6,14 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.salon.identity.AccountMessageRequested;
 import com.salon.identity.domain.ChallengeChannel;
 import com.salon.identity.domain.ChallengePurpose;
 import com.salon.identity.domain.UserAccount;
 import com.salon.identity.domain.VerificationChallenge;
 import com.salon.identity.domain.VerificationChallengeRepository;
-import com.salon.messaging.EmailGateway;
-import com.salon.messaging.EmailMessage;
-import com.salon.messaging.SmsGateway;
-import com.salon.messaging.SmsMessage;
 import com.salon.shared.ApiException;
-import com.salon.shared.SecureTokens;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,36 +21,36 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Issues and checks one-time codes, with resend intervals and hourly limits per user and per
  * phone number (protection against SMS pumping).
+ * <p>
+ * Issuing creates the challenge and publishes {@link AccountMessageRequested} in the caller's
+ * transaction (the outbox, ADR-0011). The code itself is minted when the message is sent
+ * ({@code identity.AccountMessages}), so a rolled-back request sends nothing.
  */
 @Service
 @Transactional(propagation = Propagation.MANDATORY, noRollbackFor = ApiException.class)
 class VerificationService {
 
-	private static final int CODE_DIGITS = 6;
-
 	private static final Duration RATE_WINDOW = Duration.ofHours(1);
 
 	private final VerificationChallengeRepository challenges;
 
-	private final EmailGateway emailGateway;
-
-	private final SmsGateway smsGateway;
+	private final ApplicationEventPublisher events;
 
 	private final IdentityProperties properties;
 
 	private final Clock clock;
 
-	VerificationService(VerificationChallengeRepository challenges, EmailGateway emailGateway, SmsGateway smsGateway,
+	VerificationService(VerificationChallengeRepository challenges, ApplicationEventPublisher events,
 			IdentityProperties properties, Clock clock) {
 		this.challenges = challenges;
-		this.emailGateway = emailGateway;
-		this.smsGateway = smsGateway;
+		this.events = events;
 		this.properties = properties;
 		this.clock = clock;
 	}
 
 	/**
-	 * Creates a new code, invalidates earlier unused codes for the same purpose and sends it.
+	 * Creates a new challenge, invalidates earlier unused ones for the same purpose and requests its
+	 * message. A replaced challenge whose message has not gone out yet is never sent.
 	 * @throws ApiException with {@code VERIFICATION_RATE_LIMITED} when limits are exceeded
 	 */
 	void issue(UserAccount user, ChallengePurpose purpose, ChallengeChannel channel, String target) {
@@ -64,14 +61,9 @@ class VerificationService {
 			.forEach(previous -> previous.invalidate(now));
 
 		Duration ttl = channel == ChallengeChannel.SMS ? properties.smsCodeTtl() : properties.emailCodeTtl();
-		String code = SecureTokens.newNumericCode(CODE_DIGITS);
-		challenges.save(new VerificationChallenge(user.getId(), purpose, channel, target, code, now, now.plus(ttl)));
-
-		switch (channel) {
-			case EMAIL -> emailGateway.send(emailFor(purpose, target, code, ttl));
-			case SMS -> smsGateway.send(new SmsMessage(target, "Salon verification code: " + code
-					+ ". Do not share this code with anyone."));
-		}
+		VerificationChallenge challenge = challenges
+			.save(new VerificationChallenge(user.getId(), purpose, channel, target, now, now.plus(ttl)));
+		events.publishEvent(new AccountMessageRequested(messageKind(purpose, channel), challenge.getId(), user.getId()));
 	}
 
 	/**
@@ -103,14 +95,17 @@ class VerificationService {
 		}
 	}
 
-	private static EmailMessage emailFor(ChallengePurpose purpose, String to, String code, Duration ttl) {
-		long minutes = ttl.toMinutes();
-		return switch (purpose) {
-			case PASSWORD_RESET -> new EmailMessage(to, "Reset your Salon password", "Your password reset code is "
-					+ code + ". It expires in " + minutes + " minutes. If you did not request this, ignore this email.");
-			default -> new EmailMessage(to, "Verify your Salon account",
-					"Your verification code is " + code + ". It expires in " + minutes + " minutes.");
+	private static AccountMessageRequested.Kind messageKind(ChallengePurpose purpose, ChallengeChannel channel) {
+		AccountMessageRequested.Kind kind = switch (purpose) {
+			case EMAIL_VERIFICATION -> AccountMessageRequested.Kind.EMAIL_VERIFICATION;
+			case PASSWORD_RESET -> AccountMessageRequested.Kind.PASSWORD_RESET;
+			case PHONE_VERIFICATION -> AccountMessageRequested.Kind.PHONE_VERIFICATION;
+			case LOGIN_OTP -> throw new IllegalArgumentException("Login codes are not issued");
 		};
+		if (kind.bySms() != (channel == ChallengeChannel.SMS)) {
+			throw new IllegalArgumentException(purpose + " is not sent by " + channel);
+		}
+		return kind;
 	}
 
 }
